@@ -151,6 +151,22 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
         </ol>
         <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><a href="#/settings/start">Open setup settings</a></Button><Button asChild variant="outline"><a href="#/rooms">Open Projects</a></Button></div>
       </DialogContent>
-    </Dialog></div>}
+    </Dialog>
+      <Dialog>
+        <DialogTrigger asChild><Button variant="link" size="sm">Software factory update</Button></DialogTrigger>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Software factory update</DialogTitle>
+            <DialogDescription>Follow a change from its first brief to the reviewed commit.</DialogDescription>
+          </DialogHeader>
+          <ul className="list-disc space-y-3 pl-5 text-sm">
+            <li>Connect a Git project, choose your lead and give each teammate a name you can use in chat or voice.</li>
+            <li>Watch the lead hand work to a teammate in the project conversation. Open the task to see its checkout, branch and changes.</li>
+            <li>Ask a teammate to review the commit. The task keeps the decision alongside the commit they inspected and shows when the branch has moved.</li>
+            <li>Once the branch has a GitHub pull request, inspect its checks and discuss a review comment with your team.</li>
+          </ul>
+          <Button asChild variant="outline"><a href="#/rooms">Open Projects</a></Button>
+        </DialogContent>
+      </Dialog>
+    </div>}
   </section>;
 }
