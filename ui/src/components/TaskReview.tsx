@@ -24,6 +24,7 @@ export function TaskReview({ room, task, agents, onChanged, onDiscuss }: {
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
+  const [checksPaused, setChecksPaused] = useState(false);
   const [readAt, setReadAt] = useState(0);
   const [commentId, setCommentId] = useState("");
   const [includeDiff, setIncludeDiff] = useState(false);
@@ -56,7 +57,7 @@ export function TaskReview({ room, task, agents, onChanged, onDiscuss }: {
   async function inspect(project: string, action?: "create" | "open") {
     const n = ++sequence.current;
     setProblem(""); setNotice(""); setBusy(action === "create" ? "Creating worktree…" : "Reading workspace…");
-    setGit(undefined); setCommentId(""); setIncludeDiff(false); setChanges(undefined);
+    setGit(undefined); setChecksPaused(false); setCommentId(""); setIncludeDiff(false); setChanges(undefined);
     try {
       const result = await getTaskChanges(room, task.id, {project:project || undefined, ...(action ? {[action]:true} : {})});
       if (sequence.current !== n) return;
@@ -74,7 +75,7 @@ export function TaskReview({ room, task, agents, onChanged, onDiscuss }: {
   useEffect(() => {
     void inspect(folder);
     return () => { sequence.current++; };
-    // This component is keyed by task. Refresh is explicit after subsequent edits.
+    // Each task gets an immediate read followed by bounded background refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, task.id]);
   useEffect(() => {
@@ -93,6 +94,24 @@ export function TaskReview({ room, task, agents, onChanged, onDiscuss }: {
     const timer = window.setInterval(refreshLocal, 10000);
     return () => { active=false; window.clearInterval(timer); };
   }, [room,task.id,changes?.project,busy]);
+  useEffect(() => {
+    const project = changes?.project;
+    if (busy || !project || !changes?.branch) return;
+    let mounted = true;
+    let pending = false;
+    const refresh = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const latest = await getTaskGitEvidence(project, task.id);
+        if (mounted) { setGit(latest); setChecksPaused(false); }
+      } catch {
+        if (mounted) setChecksPaused(true);
+      } finally { pending = false; }
+    };
+    const timer = window.setInterval(refresh, 45000);
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, [busy, changes?.project, changes?.branch, task.id]);
   async function delegate() {
     if (!changes?.worktree || !assignee) return;
     setBusy("Sending assignment…"); setProblem(""); setNotice("");
@@ -164,6 +183,7 @@ export function TaskReview({ room, task, agents, onChanged, onDiscuss }: {
     </section>
     {git && <section className="grid gap-2 border-t pt-3">
       <h3 className="flex items-center gap-2 font-semibold"><GitPullRequest size={16}/>Pull request and checks</h3>
+      {checksPaused && <p role="status" className="text-xs text-muted-foreground">GitHub updates paused. Showing the last check.</p>}
       {(pr || watched) && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={watched}
         onChange={e => { try { watchReview({room,task:task.id,project:folder,reviewer:reviewer || task.owner,title:task.title},e.target.checked); setWatched(e.target.checked); }
           catch { setProblem("Browser storage is unavailable. Could not save this watch."); } }}/>Watch this task for agent calls when checks fail or changes are requested</label>}
