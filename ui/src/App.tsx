@@ -207,7 +207,7 @@ export function App() {
 
   const nav: [Page, React.ReactNode, string, React.ReactNode?][] = [
     ["threads", <HomeIcon key="h" />, "Home"],
-    ["rooms", <Users key="r" />, "Rooms", roomsListening ? <Dot live /> : null],
+    ["rooms", <Users key="r" />, "Projects", roomsListening ? <Dot live /> : null],
     ["search", <SearchIcon key="s" />, "Search", weeklyUnseen ? <Dot /> : null],
     ...(phone
       ? []

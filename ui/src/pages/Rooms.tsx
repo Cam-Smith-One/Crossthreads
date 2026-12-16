@@ -218,7 +218,7 @@ export function RoomsPage({
   return (
     <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5">
       <PageHeader
-        title={task ? task.title : "Rooms"}
+        title={task ? task.title : "Projects"}
         description={task ? "Task conversation in " + (current?.label || "this project") : "Talk to the agents working on a repository and see what each one brings back."}
       />
 
