@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, Mic, Phone, PhoneOff, Send, Square, Volume2 } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, Mic, MoreHorizontal, Phone, PhoneOff, Square, Users, Volume2 } from "lucide-react";
 import { useGrokBot } from "./GrokBot";
 import { createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
@@ -10,6 +10,7 @@ import { RoomAgentNames } from "./RoomAgentNames";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
+import "./room-composer.css";
 
 interface Recognition {
   lang: string;
@@ -50,6 +51,10 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   const [initialDrafts] = React.useState(() => readDrafts(draftKey));
   const [route, setRoute] = React.useState([requestedVoice || (Object.keys(initialDrafts.texts).length ? initialDrafts.target : defaultRecipient)]);
   const input = React.useRef<HTMLTextAreaElement>(null);
+  const [panel, setPanel] = React.useState<"voice" | "options" | null>(requestedVoice ? "voice" : null);
+  const panelId = React.useId();
+  const voiceButton = React.useRef<HTMLButtonElement>(null);
+  const optionsButton = React.useRef<HTMLButtonElement>(null);
   React.useEffect(() => {
     if (!context?.reviewKey) return;
     const focus = () => input.current?.focus();
@@ -62,6 +67,12 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   const [callLead, setCallLead] = React.useState("");
   const [drafts, setDrafts] = React.useState(initialDrafts.texts);
   const draft = Object.hasOwnProperty.call(drafts, target) ? drafts[target] : "";
+  React.useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = Math.min(field.scrollHeight + 2, 156) + "px";
+  }, [draft, target]);
   function setDraft(update: React.SetStateAction<string>) {
     setDrafts(previous => {
       const current = Object.hasOwnProperty.call(previous, target) ? previous[target] : "";
@@ -162,7 +173,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   const voiceTarget = inCall ? target : people.find(agent => agent.name.toLowerCase() === preferredVoice.toLowerCase())?.name || preferredVoice;
   React.useEffect(() => {
     setVoiceChoice("");
-    if (requestedVoice) setRoute([requestedVoice]);
+    if (requestedVoice) { setRoute([requestedVoice]); setPanel("voice"); }
   }, [requestedVoice]);
   const voiceListening = available.some(agent => agent.name === voiceTarget);
   const busyTarget = voiceTarget && !voiceListening;
@@ -255,6 +266,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     window.speechSynthesis?.cancel();
     setRecording(false);
     setInCall(false);
+    setPanel(null);
     setNotice("");
   }
   function changeRoute(next: string[]) {
@@ -266,14 +278,24 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   }
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft.trim() || sending || recording) return;
+    if (!draft.trim() || sending || recording || (context?.review && !target)) return;
     setSending(true);
-    try { await post(draft.trim(), target); setDraft(""); onSent(); }
+    try {
+      await post(draft.trim(), target);
+      setDraft("");
+      onSent();
+      if (live.current && document.activeElement === document.body) input.current?.focus();
+    }
     catch (err) { onError(String(err)); }
     finally { setSending(false); }
   }
 
-  return <form onSubmit={send} className="space-y-2 border-t bg-muted/30 p-3">
+  return <form onSubmit={send} className="room-composer" onKeyDown={e => {
+    if (e.key !== "Escape" || !panel || inCall || recording || e.defaultPrevented) return;
+    setPanel(null);
+    setVoiceOptions(false);
+    (panel === "voice" ? voiceButton : optionsButton).current?.focus();
+  }}>
     {context && <div className="rounded-lg border border-primary/25 bg-card px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-semibold">{context.review ? "Review with " : "Task message to "}{target ? label(target) : "everyone"}</p>
@@ -290,12 +312,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       </details>
       {context.review && target.startsWith("provider/") && <p className="mt-2 text-muted-foreground">Sending shares this attachment with the selected model provider.</p>}
     </div>}
-    {canUseModels && !inCall && !context?.review && <div className="flex flex-wrap items-center gap-2">
-      <ModelParticipant room={room.room} onSaved={(profiles, picked) => { setModels(profiles); changeRoute([...route, picked.author]); }} />
-      {assignedTasks.filter(t => !context || t.id === context.taskId).map(t => <Button key={t.id} type="button" size="sm" variant="outline" disabled={sending || recording} onClick={() => answerTask(t.id, t.owner)}>Send task to model · {t.title}</Button>)}
-    </div>}
-    {people.length > 0 && !inCall && <RoomAgentNames room={room.room} agents={people} />}
-    <section aria-label="Agent voice session" className="rounded-lg border bg-card px-3 py-2.5">
+    {(panel === "voice" || inCall) && <section id={panelId + "-voice"} aria-label="Agent voice session" className="room-composer-panel">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
           <Phone className="size-4" />
@@ -335,34 +352,56 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
           : !available.length ? "Open an agent in this project and ask it to run /crossthreads listen."
           : "Browser speech recognition may process audio online. Your transcript goes to the project conversation."}</span>
       </div>}
-    </section>
+    </section>}
     {target.startsWith("grok-bot/") && <p className="text-xs text-muted-foreground">Sending creates a task and shares its text and included context with the bot’s relay.</p>}
-    {!inCall && <div className="flex flex-wrap items-center gap-2">
-      <NativeSelect aria-label="Address next message to" value={target} disabled={sending || recording}
-        className="h-8 w-auto max-w-full" onChange={e => changeRoute([...route, e.target.value])}>
-        {!context?.review && <option value="">Everyone in the project</option>}
-        {target && !people.some(agent => agent.name === target) && <option value={target}>{label(target)} · away</option>}
-        {people.map(agent => <option key={agent.name} value={agent.name}>{agent.label} · {agent.status}</option>)}
-      </NativeSelect>
-      {route.length > 1 && <Button type="button" variant="ghost" size="sm" disabled={sending || recording}
-        onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft />Back to {label(route[route.length - 2]) || "everyone"}</Button>}
-      {"speechSynthesis" in window && <Button type="button" size="sm" variant={readAloud ? "secondary" : "ghost"}
-        className="ml-auto" aria-pressed={readAloud} disabled={loading} onClick={() => {
-          cursor.current = latestId;
-          setReadAloud(!readAloud);
-        }}><Volume2 />Read replies aloud</Button>}
+    {panel === "options" && !inCall && <section id={panelId + "-options"} aria-label="Message options" className="room-composer-panel room-composer-options">
+    {canUseModels && !inCall && !context?.review && <div className="flex flex-wrap items-center gap-2">
+      <ModelParticipant room={room.room} onSaved={(profiles, picked) => { setModels(profiles); changeRoute([...route, picked.author]); }} />
+      {assignedTasks.filter(t => !context || t.id === context.taskId).map(t => <Button key={t.id} type="button" size="sm" variant="outline" disabled={sending || recording} onClick={() => answerTask(t.id, t.owner)}>Send task to model · {t.title}</Button>)}
     </div>}
-    <div className="flex items-end gap-2">
-      <Textarea ref={input} value={draft} disabled={sending} onChange={e => setDraft(e.target.value)} rows={1}
-        placeholder={target ? "Message " + label(target) + " in this project…" : "Message everyone…"} aria-label="Message"
-        className="min-h-9 flex-1 resize-y" onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
+    {people.length > 0 && !inCall && <RoomAgentNames room={room.room} agents={people} />}
+      {Recognizer && !recording && <Button type="button" size="sm" variant="ghost" disabled={sending}
+        onClick={() => { if (reviewedVoice.current) dictate(); else setVoiceOptions(true); }}>
+        <Mic />Dictate a draft
+      </Button>}
+      {"speechSynthesis" in window && <Button type="button" size="sm" variant={readAloud ? "secondary" : "ghost"}
+        aria-pressed={readAloud} disabled={loading} onClick={() => {
+          cursor.current = latestId; setReadAloud(!readAloud);
+        }}><Volume2 />Read replies aloud</Button>}
+      <p className="room-composer-keys"><kbd>Enter</kbd> send <span>·</span> <kbd>Shift + Enter</kbd> new line</p>
+    </section>}
+    <div className="room-composer-box">
+      <Textarea ref={input} value={draft} readOnly={sending} onChange={e => setDraft(e.target.value)} rows={1}
+        placeholder={target ? "Message " + label(target) + "…" : context?.review ? "Write a review question…" : "Message your team…"}
+        aria-label="Message" className="room-composer-input" onKeyDown={e => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
         }} />
-      {!inCall && Recognizer && <Button type="button" size="icon" variant="outline" disabled={sending}
-        aria-label={recording ? "Finish dictation" : "Dictate a draft using browser speech recognition"}
-        title={recording ? "Finish dictation" : "Dictate a draft"} aria-expanded={voiceOptions}
-        onClick={() => recording || reviewedVoice.current ? dictate() : setVoiceOptions(!voiceOptions)}>{recording ? <Square /> : <Mic />}</Button>}
-      <Button type="submit" disabled={!draft.trim() || sending || recording}><Send />Send</Button>
+      <div className="room-composer-bar">
+        {!inCall && <label className="room-composer-address" title={target ? "Send to " + label(target) : "Send to everyone in the project"}>
+          <Users aria-hidden="true" />
+          <span className="room-composer-recipient"><span>To</span> {target ? label(target) : context?.review ? "Choose reviewer" : "Team"}</span>
+          <ChevronDown aria-hidden="true" />
+          <NativeSelect aria-label="Address next message to" value={target} disabled={sending || recording}
+            onChange={e => { changeRoute([...route, e.target.value]); input.current?.focus(); }}>
+            {!context?.review ? <option value="">Everyone in the project</option> : !target && <option value="" disabled>Choose a reviewer</option>}
+            {target && !people.some(agent => agent.name === target) && <option value={target}>{label(target)} · away</option>}
+            {people.map(agent => <option key={agent.name} value={agent.name}>{agent.label} · {agent.status}</option>)}
+          </NativeSelect>
+        </label>}
+        {!inCall && route.length > 1 && <Button type="button" variant="ghost" size="icon-sm" disabled={sending || recording}
+          aria-label={"Back to " + (label(route[route.length - 2]) || "everyone")} title={"Back to " + (label(route[route.length - 2]) || "everyone")}
+          onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft /></Button>}
+        {!inCall && <Button ref={optionsButton} type="button" size="icon-sm" variant="ghost" aria-label="Message options" title="Message options"
+          disabled={recording} aria-controls={panelId + "-options"} aria-expanded={panel === "options"}
+          onClick={() => { setVoiceOptions(false); setPanel(panel === "options" ? null : "options"); }}><MoreHorizontal /></Button>}
+        <span className="room-composer-spacer" />
+        {!inCall && recording && <Button type="button" size="sm" variant="secondary" onClick={() => dictate()}><Square />Finish dictation</Button>}
+        {!inCall && !recording && <Button ref={voiceButton} type="button" size="sm" variant="ghost" className="room-composer-call"
+          aria-label="Voice call" title="Voice call" disabled={recording || sending} aria-controls={panelId + "-voice"} aria-expanded={panel === "voice"}
+          onClick={() => { setVoiceOptions(false); setPanel(panel === "voice" ? null : "voice"); }}><Phone /><span>Voice</span></Button>}
+        <Button type="submit" size="icon" className="room-composer-send" aria-label="Send message" title="Send message (Enter)"
+          disabled={!draft.trim() || sending || recording || (Boolean(context?.review) && !target)}><ArrowUp /></Button>
+      </div>
     </div>
     {voiceOptions && !recording && <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
       <span className="min-w-40 flex-1">Your browser may send audio to its speech service. Review the transcript before sending.</span>
