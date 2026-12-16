@@ -247,7 +247,7 @@ export function SetupNudge({
         </span>
         <span className="text-muted-foreground"> · Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</span>
       </p>
-      <div className="flex items-center gap-1">
+      <div className="flex w-full items-center gap-1 pl-7 sm:w-auto sm:pl-0">
         <Button size="sm" onClick={onOpen}>
           Show me how <ArrowRight />
         </Button>

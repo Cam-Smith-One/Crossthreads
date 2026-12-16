@@ -6,6 +6,7 @@ import { ArrowLeft, Ear, Lock, MessagesSquare, Smartphone } from "lucide-react";
 import { getRoomMessages, getRooms, type RoomMessage, type RoomView } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { parseRoomLink } from "@/lib/roomVoice";
 import { RoomComposer } from "@/components/RoomComposer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandLine, Dot, PageHeader } from "@/components/common";
@@ -78,6 +79,7 @@ export function RoomsPage({
 }) {
   const open = active;
   const [rooms, setRooms] = React.useState<RoomView[] | null>(null);
+  const [linkedVoice, setLinkedVoice] = React.useState<ReturnType<typeof parseRoomLink>>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
   // On a phone, whether the conversation (rather than the list) is showing.
   const [showConvo, setShowConvo] = React.useState(false);
@@ -119,12 +121,12 @@ export function RoomsPage({
   React.useEffect(() => {
     if (!open) return;
     function followRoomLink() {
-      const link = /^#\/rooms\/(.+)$/.exec(window.location.hash);
-      if (!link) return;
-      try {
-        setSelected(decodeURIComponent(link[1]));
+      const link = parseRoomLink(window.location.hash);
+      setLinkedVoice(link);
+      if (link) {
+        setSelected(link.room);
         setShowConvo(true);
-      } catch { /* Ignore malformed external links. */ }
+      }
     }
     followRoomLink();
     window.addEventListener("hashchange", followRoomLink);
@@ -220,7 +222,7 @@ export function RoomsPage({
         <div className="rounded-lg border border-dashed px-6 py-10">
           <div className="mx-auto max-w-lg space-y-4 text-center">
             <MessagesSquare className="mx-auto size-8 text-muted-foreground" />
-            <p className="font-medium">No room has been used yet</p>
+            <p className="font-medium">{linkedVoice?.voice ? "Waiting for " + linkedVoice.voice + " to join this room…" : "No room has been used yet"}</p>
             <div className="space-y-3 text-left text-[13px] text-muted-foreground">
               <p>
                 Open two agents in the same project. In the one that should do the work, say{" "}
@@ -253,6 +255,7 @@ export function RoomsPage({
                       type="button"
                       aria-current={on ? "true" : undefined}
                       onClick={() => {
+                        window.location.hash = "/rooms/" + encodeURIComponent(r.room);
                         setSelected(r.room);
                         setShowConvo(true);
                       }}
@@ -441,7 +444,7 @@ export function RoomsPage({
                 </div>
 
                 {canPost ? (
-                  <RoomComposer key={current.room} room={current} messages={messages} loading={loadingMsgs}
+                  <RoomComposer canUseModels={canManageCrew} key={current.room} requestedVoice={linkedVoice?.room === current.room ? linkedVoice.voice : ""} room={current} messages={messages} loading={loadingMsgs}
                     onSent={() => { stick.current = true; refreshMessages.current?.(); }} onError={onError} />
                 ) : (
                   <p className="flex items-center gap-2 border-t bg-muted/30 px-4 py-3 text-[13px] text-muted-foreground">
@@ -452,7 +455,7 @@ export function RoomsPage({
               </>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground">
-                {selected ? "This room is unavailable." : "Choose a room."}
+                {linkedVoice?.voice && linkedVoice.room === selected ? "Waiting for " + linkedVoice.voice + " to join this room…" : selected ? "This room is unavailable." : "Choose a room."}
                 <Button variant="outline" size="sm" className="md:hidden" onClick={() => { setShowConvo(false); window.location.hash = "/rooms"; }}>Back to rooms</Button>
               </div>
             )}

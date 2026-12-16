@@ -655,3 +655,30 @@ the assignee. Keep one task for this decision.
 1. Call `crossthreads_task(me, room, id, status="blocked", result="Should the import replace existing contacts or skip them? I recommend skipping duplicates.")`. In an open app with **Agent calls** enabled, the blocked task can ring the user. Write the actual question in the result so they can decide whether to answer.
 2. Post the question and task ID to the room with `crossthreads_room_send(me, room, text, wait=false)`. The user can open the room and answer by text or voice. Call `crossthreads_room_wait(me, room)` and look for a message marked `(human)` answering that question. If the wait times out, keep the task blocked and check again later. Opening or dismissing the call alone conveys no decision.
 3. Once the user answers, call `crossthreads_task(me, room, id, status="doing", result="Decision: skip existing contacts.")`. This clears the blocker. Finish the work and report its outcome with `status="done"`.
+
+## Start two local project agents
+
+The authenticated desktop RPC `crew_session` preflights or opens one terminal.
+Send the same absolute project folder, goal, lead and hexadecimal run ID in
+both requests. Set `tool` to the participant being opened and `partner` to
+the other participant. Valid project participants are `claude-code`, `codex`
+and `gemini-cli`. Existing Claude/Codex clients can omit `partner`.
+
+```json
+{"op":"crew_session","project":"/work/example","tool":"gemini-cli","lead":"codex","partner":"codex","run_id":"cab1e123","goal":"Review the migration plan.","launch":false}
+```
+
+A successful reply provides the canonical project path, room, run-specific
+agent alias and a message. Preflight both participants, then send
+`launch: true` for the specialist followed by the lead. Retry a failed
+participant with its original run ID. Provider sign-in and permission prompts
+appear in that participant's terminal.
+
+On its first launch in a project, Gemini CLI gets a portable
+`crossthreads_crew` entry in `.gemini/settings.json`. It uses `ct-mcp` on
+the session's PATH. The launcher supplies the daemon address and key file
+location through environment variables. The project can be shared across
+machines. Each participant uses its provider’s terminal sign-in and project
+trust controls. Remove the registration from the project with
+`gemini mcp remove --scope project crossthreads_crew`.
+[Gemini CLI MCP configuration](https://geminicli.com/docs/tools/mcp-server/)

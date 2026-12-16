@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod behavior;
 pub mod crew;
+mod room_providers;
 pub mod rooms;
 mod schema;
 pub mod shared;

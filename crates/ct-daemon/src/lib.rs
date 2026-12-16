@@ -31,6 +31,7 @@ pub mod phone;
 pub mod protocol;
 pub mod relay;
 pub mod resume;
+pub mod room_providers;
 pub mod rooms;
 pub mod schedule;
 pub mod setup;
@@ -70,6 +71,9 @@ pub struct Daemon {
     live: Arc<live::LiveRegistry>,
     /// Wakes agents waiting in rooms, and tracks who is listening.
     rooms: Arc<rooms::RoomHub>,
+    local_socket: Arc<std::sync::OnceLock<std::net::SocketAddr>>,
+    crew_launches: Arc<Mutex<launch::CrewLaunches>>,
+    provider_turn: Arc<Mutex<()>>,
     /// Agent messages allowed per room exchange; 0 = no cap.
     room_turn_cap: i64,
     /// Paired phones and the phone listener's switch (SPEC FR-BRD-04).
@@ -107,6 +111,9 @@ impl Daemon {
             federation: None,
             live: Arc::new(live::LiveRegistry::default()),
             rooms: Arc::new(rooms::RoomHub::default()),
+            local_socket: Default::default(),
+            crew_launches: Default::default(),
+            provider_turn: Default::default(),
             room_turn_cap: 0,
             phone: Arc::new(phone::PhoneAccess::load(None)),
             phone_server: Arc::new(Mutex::new(None)),
@@ -321,6 +328,7 @@ impl Daemon {
     /// this machine's own clients (who must present the local key, when one is
     /// set) and, from other machines, only the token-checked peer protocol.
     pub fn serve(&self, listener: TcpListener) -> Result<()> {
+        let _ = self.local_socket.set(listener.local_addr()?);
         self.accept(listener, false)
     }
 
@@ -716,6 +724,57 @@ impl Daemon {
             Request::SetAgentContext { on } => self.set_agent_context(on).unwrap_or_else(err),
             Request::ThreadCreate { title, goal, cwd } => self
                 .create_thread(&title, goal.as_deref(), &cwd)
+                .unwrap_or_else(err),
+            Request::RoomProviderModels { provider, base_url } => self
+                .provider_models(&provider, base_url.as_deref())
+                .unwrap_or_else(err),
+            Request::RoomProviders => self.room_providers().unwrap_or_else(err),
+            Request::RoomProviderConfigure {
+                provider,
+                model,
+                base_url,
+                api_key,
+            } => self
+                .configure_provider(&provider, &model, base_url.as_deref(), api_key.as_deref())
+                .unwrap_or_else(err),
+            Request::RoomProviderTurn {
+                provider,
+                room,
+                text,
+                request_id,
+                expected_author,
+                task_id,
+            } => self
+                .provider_turn(
+                    &provider,
+                    &room,
+                    &text,
+                    &request_id,
+                    expected_author.as_deref(),
+                    task_id.as_deref(),
+                )
+                .unwrap_or_else(err),
+            Request::ChooseProjectFolder => launch::choose_project_folder()
+                .map(|folder| Response::ProjectFolder { folder })
+                .unwrap_or_else(err),
+            Request::CrewSession {
+                project,
+                tool,
+                lead,
+                partner,
+                run_id,
+                goal,
+                launch,
+            } => self
+                .crew_session(
+                    &project,
+                    &tool,
+                    &lead,
+                    partner.as_deref(),
+                    &run_id,
+                    &goal,
+                    launch,
+                )
                 .unwrap_or_else(err),
             Request::ThreadContinue {
                 id,

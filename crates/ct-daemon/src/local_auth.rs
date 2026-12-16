@@ -27,7 +27,7 @@ pub const TICKET_TTL: Duration = Duration::from_secs(60);
 
 /// Where the key lives. `CROSSTHREADS_LOCAL_KEY_FILE` overrides it.
 pub fn key_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("CROSSTHREADS_LOCAL_KEY_FILE") {
+    if let Some(p) = std::env::var_os("CROSSTHREADS_LOCAL_KEY_FILE").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
     }
     dirs::data_local_dir()

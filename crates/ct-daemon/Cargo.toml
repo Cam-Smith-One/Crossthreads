@@ -20,6 +20,8 @@ default = []
 onnx = ["ct-embed/onnx", "ct-index/onnx"]
 
 [dependencies]
+tempfile = "3"
+jsonc-parser = { version = "0.26", features = ["serde"] }
 ct-core = { workspace = true }
 ct-store = { path = "../ct-store" }
 ct-embed = { path = "../ct-embed" }
@@ -32,6 +34,7 @@ anyhow = { workspace = true }
 chrono = { workspace = true }
 dirs = { workspace = true }
 notify = "6"
+url = "2"
 tiny_http = "0.12"
 base64 = "0.22"
 getrandom = "0.3"
@@ -41,4 +44,3 @@ if-addrs = "0.13"
 
 [dev-dependencies]
 ct-core = { workspace = true }
-tempfile = "3"

@@ -1,21 +1,13 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useRef, useState } from "react";
 import { ArrowRight, AudioLines, Check, Copy, Headphones, Radio, Send } from "lucide-react";
 import { postToRoom, type RoomView } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea, Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
+import { ModelParticipant } from "./ModelParticipant";
+import { ProjectCrew } from "./ProjectCrew";
 import "./agent-desk.css";
-
-function ThreadWeave() {
-  return <div className="thread-weave" aria-hidden="true">
-    {["mint", "amber", "iris"].map((tone) => (
-      <div className={`weave-bundle weave-${tone}`} key={tone}>
-        {Array.from({ length: 20 }, (_, i) => <i key={i} style={{ "--strand": i } as CSSProperties} />)}
-      </div>
-    ))}
-  </div>;
-}
 
 /** Compose a real addressed room message, or take a brief into a new agent session. */
 function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (message: string) => void }) {
@@ -71,7 +63,7 @@ function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (messag
     setManualCopy(false);
     setOpen(v);
   }}>
-    <DialogTrigger asChild><Button className="desk-primary"><Send /> Brief a lead</Button></DialogTrigger>
+    <DialogTrigger asChild><Button className="desk-secondary"><Send /> Brief a lead</Button></DialogTrigger>
     <DialogContent onChange={() => setCopied(false)}>
       <DialogHeader><DialogTitle>Brief a lead agent</DialogTitle>
         <DialogDescription>Your lead coordinates the crew and brings the result back to you.</DialogDescription>
@@ -118,24 +110,30 @@ function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (messag
   </Dialog>;
 }
 
-export function AgentDesk({ rooms, canPost, onError }: { rooms: RoomView[] | null; canPost: boolean; onError: (m: string) => void }) {
+export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: boolean; rooms: RoomView[] | null; canPost: boolean; onError: (m: string) => void }) {
   const live = rooms?.filter(r => r.agents.some(a => a.listening)) ?? [];
   const first = live[0];
   const roomUrl = first ? "#/rooms/" + encodeURIComponent(first.room) : "#/rooms";
   return <section className="agent-desk" aria-labelledby="desk-title">
-    <ThreadWeave />
-    <div className="desk-intro">
-      <div className="desk-label"><AudioLines size={17} /> Crossthreads</div>
-      <h1 id="desk-title">Agent desk</h1>
-      <p>Give one agent the lead. Join the room when you want to talk to the crew.</p>
-      <div className="mt-5 flex flex-wrap items-center gap-2">
-        {canPost && <BriefComposer rooms={rooms ?? []} onError={onError} />}
-        <Button asChild variant="outline" className="desk-secondary"><a href={roomUrl}><Headphones /> {first ? "Join live room" : "Open agent rooms"}</a></Button>
+    <header className="desk-heading">
+      <div className="desk-label"><AudioLines size={16} /> Crossthreads</div>
+      <div className="desk-presence" data-live={Boolean(first)}>
+        <Radio size={14} /><span>{rooms === null ? "Checking rooms…" : first ? `${live.length} live ${live.length === 1 ? "room" : "rooms"}` : "No agents listening"}</span>
+        {first && <a href={roomUrl} title={first.label}><span>{first.label}</span><ArrowRight size={12} /></a>}
       </div>
+    </header>
+    <div className="desk-intro">
+      <div className="desk-copy">
+        <h1 id="desk-title">Agent desk</h1>
+        <p>Give one agent the lead. Join the room when you want to talk to the crew.</p>
+      </div>
+      <div className="thread-weave" aria-hidden="true" />
     </div>
-    <div className="desk-strip">
-      <Radio size={15} /><span>{rooms === null ? "Checking rooms…" : first ? `${live.length} live ${live.length === 1 ? "room" : "rooms"}` : "No agents listening"}</span>
-      {first && <a href={roomUrl} className="flex min-w-0 items-center gap-2 truncate"><span className="truncate">{first.label}</span><ArrowRight size={13} /></a>}
+    <div className="desk-actions">
+      {canLaunch && <ProjectCrew />}
+      {canLaunch && <ModelParticipant />}
+      {canPost && <BriefComposer rooms={rooms ?? []} onError={onError} />}
+      <Button asChild variant="outline" className="desk-room"><a href={roomUrl}><Headphones /> {first ? "Join live room" : "Open agent rooms"}</a></Button>
     </div>
   </section>;
 }

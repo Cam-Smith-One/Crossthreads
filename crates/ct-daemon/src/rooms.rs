@@ -268,15 +268,16 @@ impl Daemon {
                 // Read the generation first: a message posted after this point
                 // bumps it, so the wait below returns at once.
                 let seen = self.rooms.generation();
-                let rows = {
-                    let store = self.read_lock();
-                    store.room_unread(room, me, device.as_deref())?
-                };
                 let left = deadline.saturating_duration_since(Instant::now());
-                if !rows.is_empty() || left.is_zero() {
+                {
+                    // Keep the inbox snapshot and its acknowledgement together.
+                    // A human voice turn arriving between them must stay unread.
                     let store = self.write_lock();
-                    store.room_mark_read(room, me, now())?;
-                    return Ok(rows);
+                    let rows = store.room_unread(room, me, device.as_deref())?;
+                    if !rows.is_empty() || left.is_zero() {
+                        store.room_mark_read(room, me, now())?;
+                        return Ok(rows);
+                    }
                 }
                 self.rooms.wait(seen, left.min(Duration::from_secs(2)));
             }

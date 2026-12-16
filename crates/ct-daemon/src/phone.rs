@@ -460,6 +460,31 @@ mod tests {
             &phone
         )
         .is_err());
+        assert!(allowed(
+            &Request::CrewSession {
+                project: "/example".into(),
+                tool: "codex".into(),
+                lead: "claude-code".into(),
+                partner: None,
+                run_id: "aa001122".into(),
+                goal: "test".into(),
+                launch: true,
+            },
+            &phone
+        )
+        .is_err());
+        for op in [
+            serde_json::json!({"op":"room_providers"}),
+            serde_json::json!({"op":"room_provider_models","provider":"local"}),
+            serde_json::json!({"op":"room_provider_configure","provider":"local","model":"test"}),
+            serde_json::json!({"op":"room_provider_turn","provider":"local","room":"r","text":"hi","request_id":"00000001"}),
+        ] {
+            let req: Request = serde_json::from_value(op).unwrap();
+            assert!(allowed(&req, &phone).is_err());
+            assert!(!req.is_peer_request());
+        }
+        assert!(allowed(&Request::ChooseProjectFolder, &phone).is_err());
+        assert!(!Request::ChooseProjectFolder.is_peer_request());
         assert!(allowed(&Request::PhonePair, &phone).is_err());
         assert!(allowed(
             &Request::SetFederationConfig {

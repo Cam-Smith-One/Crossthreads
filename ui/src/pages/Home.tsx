@@ -130,7 +130,7 @@ export function HomePage({
 
   return (
     <div className="space-y-6">
-      <AgentDesk rooms={rooms} canPost={canPost} onError={onError} />
+      <AgentDesk rooms={rooms} canPost={canPost} canLaunch={canPost && !readOnly} onError={onError} />
       {header}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>

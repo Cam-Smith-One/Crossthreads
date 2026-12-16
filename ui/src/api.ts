@@ -1121,3 +1121,40 @@ export async function getThreadHandoff(id: string, device?: string | null): Prom
   });
   return data.markdown;
 }
+
+export type CrewTool = "claude-code" | "codex" | "gemini-cli";
+
+export interface CrewLaunch {
+  project: string;
+  room: string;
+  agent: string;
+  message: string;
+}
+
+/** Preflight or open a specific member of a project crew on this computer. */
+export async function chooseProjectFolder(): Promise<string | null> {
+  const result = await rpc<{ folder: string | null }>({ op: "choose_project_folder" });
+  return result.folder;
+}
+
+export function crewSession(project: string, tool: CrewTool, lead: CrewTool, goal: string, runId: string, launch: boolean, partner: CrewTool) {
+  return rpc<CrewLaunch>({ op: "crew_session", project, tool, lead, goal, run_id: runId, launch, partner });
+}
+
+export type RoomProviderId = "openrouter" | "vercel" | "local";
+export interface RoomProvider {
+  id: RoomProviderId;
+  author: string;
+  model: string;
+  base_url: string;
+  has_key: boolean;
+  ready: boolean;
+}
+export const getRoomProviders = () => rpc<{ providers: RoomProvider[] }>({ op: "room_providers" });
+export const configureRoomProvider = (provider: RoomProviderId, model: string, base_url?: string, api_key?: string) =>
+  rpc<{ providers: RoomProvider[] }>({ op: "room_provider_configure", provider, model, base_url, api_key });
+export const sendProviderTurn = (provider: RoomProviderId, room: string, text: string, request_id: string, expected_author: string, task_id?: string) =>
+  rpc<{ room: string; author: string; user_id: number; reply_id: number; text: string }>({ op: "room_provider_turn", provider, room, text, request_id, expected_author, task_id });
+
+export const getRoomProviderModels = (provider: RoomProviderId, base_url?: string) =>
+  rpc<{ models: string[] }>({ op: "room_provider_models", provider, base_url });

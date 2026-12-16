@@ -54,7 +54,10 @@ impl Server {
     /// Convenience: build from the environment (`CROSSTHREADS_ADDR`) with
     /// autostart enabled — the configuration `ct-mcp` uses in production.
     pub fn from_env_autostart() -> Self {
-        let addr = std::env::var("CROSSTHREADS_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_string());
+        let addr = std::env::var("CROSSTHREADS_ADDR")
+            .ok()
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| DEFAULT_ADDR.to_string());
         Self::with_autostart(Client::new(addr.clone()), addr)
     }
 

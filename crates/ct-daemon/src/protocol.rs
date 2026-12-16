@@ -61,12 +61,20 @@ pub enum Request {
     DiscoverDevices,
     /// Approve a peer (typically one returned by `DiscoverDevices`) and persist
     /// it to the federation config so it survives restarts.
-    ApprovePeer { name: String, addr: String },
+    ApprovePeer {
+        name: String,
+        addr: String,
+    },
     /// Remove an approved peer and persist the change.
-    RemovePeer { name: String },
+    RemovePeer {
+        name: String,
+    },
     /// Grant or withdraw "can message" for an approved peer: whether room
     /// messages are exchanged with it (SPEC FR-ROOM-08). Answers `Devices`.
-    SetPeerRooms { name: String, rooms: bool },
+    SetPeerRooms {
+        name: String,
+        rooms: bool,
+    },
     /// Search forwarded from a peer daemon during cross-device federation
     /// (ADR-010). Unlike `Search`, it runs **local-only** (never re-fans-out, so
     /// queries can't loop/amplify) and is gated by the shared `token`. The
@@ -102,17 +110,29 @@ pub enum Request {
     /// List saved (bookmarked or pinned) conversations.
     Saved,
     /// Open a conversation's source file in the OS default app / reveal it.
-    OpenSource { id: String },
+    OpenSource {
+        id: String,
+    },
     /// How to resume a conversation in its native tool (a runnable command where
     /// one exists, else reveal the transcript).
-    Resume { id: String },
+    Resume {
+        id: String,
+    },
     /// Forget a conversation: delete it from the index and tombstone it so it is
     /// not re-indexed.
-    Forget { id: String },
+    Forget {
+        id: String,
+    },
     /// Attach a free-text note to a conversation.
-    SetNote { id: String, note: String },
+    SetNote {
+        id: String,
+        note: String,
+    },
     /// Set the tags on a conversation.
-    SetTags { id: String, tags: Vec<String> },
+    SetTags {
+        id: String,
+        tags: Vec<String>,
+    },
     /// Build a paste-ready context block from the top matches for a query.
     Context {
         query: String,
@@ -158,14 +178,21 @@ pub enum Request {
     /// Onboard a second device in one paste: decode a pairing code (from another
     /// device's `GetFederationConfig`), adopt its token if we have none, and
     /// approve the embedded peer.
-    PairWithCode { code: String },
+    PairWithCode {
+        code: String,
+    },
     /// Read LLM provider auth status for the Settings → Models panel (secret-free).
     GetLlmConfig,
     /// Store (non-empty) or clear (empty) a provider's bring-your-own API key in
     /// the OS keychain. `provider` is `anthropic` | `openai`.
-    SetLlmKey { provider: String, key: String },
+    SetLlmKey {
+        provider: String,
+        key: String,
+    },
     /// Pin the active provider (`anthropic` | `openai`); empty clears the pin.
-    SetLlmProvider { provider: String },
+    SetLlmProvider {
+        provider: String,
+    },
     /// Cluster the indexed conversations into themes (for the UI map and MCP).
     Themes {
         #[serde(default)]
@@ -303,7 +330,9 @@ pub enum Request {
     // ---- local key (see `local_auth`) --------------------------------------
     /// Present this account's local key. A local client sends this first;
     /// without it only `ping` and the peer protocol answer. Answers `Ok`.
-    Hello { key: String },
+    Hello {
+        key: String,
+    },
     /// A one-time, 60-second ticket and link to sign the web app in. Answers
     /// `LoginTicket`.
     LoginTicket,
@@ -317,13 +346,20 @@ pub enum Request {
     /// Phone access settings and paired phones. Answers `Phone`.
     PhoneStatus,
     /// Turn the phone listener on or off. Answers `Phone`.
-    PhoneSetEnabled { enabled: bool },
+    PhoneSetEnabled {
+        enabled: bool,
+    },
     /// Open a one-time pairing code. Answers `PhonePairing`.
     PhonePair,
     /// Forget a paired phone. Answers `Phone`.
-    PhoneRevoke { id: String },
+    PhoneRevoke {
+        id: String,
+    },
     /// Let a paired phone post to rooms, or not. Answers `Phone`.
-    PhoneSetPost { id: String, can_post: bool },
+    PhoneSetPost {
+        id: String,
+        can_post: bool,
+    },
     // ---- rooms (SPEC §6.4) ------------------------------------------------
     /// Post a message to a room and, unless `wait` is false, block until a
     /// reply arrives (up to `timeout` seconds). Answers `Text`.
@@ -450,7 +486,10 @@ pub enum Request {
     },
     /// The user's answer to a request to start an agent on this device.
     /// Starts the agent when `allow`. Local only, never from peers or phones.
-    RoomLaunch { id: String, allow: bool },
+    RoomLaunch {
+        id: String,
+        allow: bool,
+    },
     /// The room's task board, as text.
     RoomTasks {
         #[serde(default)]
@@ -478,7 +517,9 @@ pub enum Request {
         transcript_path: Option<String>,
     },
     /// From the PreToolUse hook: the live claims covering any of `paths`.
-    RoomGuard { paths: Vec<String> },
+    RoomGuard {
+        paths: Vec<String>,
+    },
     /// A session event from a tool's hook (`crossthreads hook …`), used to
     /// track what each session is doing right now (SPEC §6.2).
     HookEvent {
@@ -494,9 +535,14 @@ pub enum Request {
         kind: Option<String>,
     },
     /// Take a session out of its thread, back to a thread of one.
-    UnlinkSession { id: String },
+    UnlinkSession {
+        id: String,
+    },
     /// Dismiss a suggested link between two sessions, for good.
-    RejectLink { a: String, b: String },
+    RejectLink {
+        a: String,
+        b: String,
+    },
     /// Rename a thread and/or set its status (`active` | `parked` | `done`).
     /// An empty title restores the derived one.
     SetThread {
@@ -566,7 +612,9 @@ pub enum Request {
         brief: bool,
     },
     /// Turn session-start context for agents on or off.
-    SetAgentContext { on: bool },
+    SetAgentContext {
+        on: bool,
+    },
     /// Start a thread from the app: a name, an optional goal, and the folder
     /// (on this computer) the work happens in.
     ThreadCreate {
@@ -574,6 +622,38 @@ pub enum Request {
         #[serde(default)]
         goal: Option<String>,
         cwd: String,
+    },
+    /// Ask the local user to select a project folder.
+    ChooseProjectFolder,
+    RoomProviders,
+    RoomProviderModels {
+        provider: String,
+        base_url: Option<String>,
+    },
+    RoomProviderConfigure {
+        provider: String,
+        model: String,
+        base_url: Option<String>,
+        api_key: Option<String>,
+    },
+    RoomProviderTurn {
+        provider: String,
+        room: String,
+        text: String,
+        request_id: String,
+        expected_author: Option<String>,
+        task_id: Option<String>,
+    },
+    /// Check or open one interactive session of a local two-agent crew.
+    CrewSession {
+        project: String,
+        tool: String,
+        lead: String,
+        #[serde(default)]
+        partner: Option<String>,
+        run_id: String,
+        goal: String,
+        launch: bool,
     },
     /// Open a terminal on this computer running `tool` (`claude-code` or
     /// `codex`) to continue a thread: resuming its latest session when that
@@ -602,9 +682,13 @@ pub enum Request {
     /// starting a thread.
     RecentFolders,
     /// Turn background thread summaries (by the user's model) on or off.
-    SetAutoStanding { on: bool },
+    SetAutoStanding {
+        on: bool,
+    },
     /// Have the user's model write where a thread on this device stands now.
-    ThreadSummarize { id: String },
+    ThreadSummarize {
+        id: String,
+    },
     /// Show a short code for adding another computer (SPEC §6.8).
     DevicePairStart,
     /// Stop showing the code.
@@ -730,6 +814,28 @@ pub enum Response {
     /// The daemon's version (see `Request::Version`).
     Version {
         version: String,
+    },
+    RoomProviderModels {
+        models: Vec<String>,
+    },
+    RoomProviders {
+        providers: Vec<crate::room_providers::ProviderStatus>,
+    },
+    RoomProviderTurn {
+        room: String,
+        author: String,
+        user_id: i64,
+        reply_id: i64,
+        text: String,
+    },
+    ProjectFolder {
+        folder: Option<String>,
+    },
+    CrewSession {
+        project: String,
+        room: String,
+        agent: String,
+        message: String,
     },
     Pong,
     Status {
