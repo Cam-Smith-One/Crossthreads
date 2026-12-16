@@ -20,7 +20,7 @@
 //! Waiting is done here with a condition variable, never while holding the
 //! store lock, so a parked agent costs one idle thread and nothing else.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -136,6 +136,8 @@ pub struct RoomView {
     pub max_turns: i64,
     pub last_ts: i64,
     pub agents: Vec<RoomAgent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_tools: BTreeMap<String, String>,
     /// The latest agent message closed the exchange.
     pub closed: bool,
     pub claims: Vec<Claim>,
@@ -210,6 +212,28 @@ fn line(m: &RoomMessage) -> String {
 }
 
 impl Daemon {
+    pub(crate) fn remember_agent_tools(&self, room: &str, agents: &[(String, &str)]) -> Result<()> {
+        let store = self.write_lock();
+        let key = format!("room-agent-tools:{room}");
+        let raw = store.meta_get(&key)?;
+        let mut tools: BTreeMap<String, String> = match &raw {
+            Some(value) => serde_json::from_str(value)?,
+            None => BTreeMap::new(),
+        };
+        if agents
+            .iter()
+            .any(|(agent, tool)| tools.get(agent).map(String::as_str) != Some(*tool))
+        {
+            tools.extend(
+                agents
+                    .iter()
+                    .map(|(agent, tool)| (agent.clone(), tool.to_string())),
+            );
+            store.meta_set(&key, &serde_json::to_string(&tools)?)?;
+        }
+        Ok(())
+    }
+
     fn presence(&self, room: &str, me: &str) -> Result<String> {
         let t = now();
         let (agents, remote) = {
@@ -533,6 +557,17 @@ impl Daemon {
         to: Option<&str>,
         author: Option<&str>,
     ) -> Result<i64> {
+        self.room_post_human_scoped(room, text, to, author, None)
+    }
+
+    pub(crate) fn room_post_human_scoped(
+        &self,
+        room: &str,
+        text: &str,
+        to: Option<&str>,
+        author: Option<&str>,
+        task_id: Option<&str>,
+    ) -> Result<i64> {
         let text = text.trim();
         if text.is_empty() {
             anyhow::bail!("empty message");
@@ -540,17 +575,27 @@ impl Daemon {
         if text.len() > MAX_TEXT {
             anyhow::bail!("message too long (limit {MAX_TEXT} bytes)");
         }
-        let id = {
-            let store = self.write_lock();
-            store.room_post(
-                &room_id(room),
+        let room = room_id(room);
+        let id = self.write_lock().crew_transaction(|store| {
+            if let Some(task) = task_id {
+                anyhow::ensure!(
+                    store.task(task)?.is_some_and(|t| t.room == room),
+                    "Task is unavailable in this project."
+                );
+            }
+            let id = store.room_post(
+                &room,
                 &author.and_then(norm).unwrap_or_else(|| "human".into()),
                 text,
                 to.and_then(norm).as_deref(),
                 true,
                 now(),
-            )?
-        };
+            )?;
+            if let Some(task) = task_id {
+                store.link_task_post(task, id)?;
+            }
+            Ok(id)
+        })?;
         self.rooms.notify();
         self.relay(id);
         Ok(id)
@@ -574,6 +619,13 @@ impl Daemon {
                     .map(|t| t.id.clone())
                     .collect();
                 RoomView {
+                    agent_tools: self
+                        .read_lock()
+                        .meta_get(&format!("room-agent-tools:{}", r.room))
+                        .ok()
+                        .flatten()
+                        .and_then(|value| serde_json::from_str(&value).ok())
+                        .unwrap_or_default(),
                     label: room_label(&r.room),
                     agents: r
                         .agents

@@ -250,6 +250,12 @@ CREATE TABLE IF NOT EXISTS workspace_task_receipts (
     task_id TEXT NOT NULL,
     PRIMARY KEY (room, request_id)
 );
+CREATE TABLE IF NOT EXISTS room_task_posts (
+    message_id INTEGER NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    PRIMARY KEY(task_id,message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_task_posts_message ON room_task_posts(message_id);
 CREATE TABLE IF NOT EXISTS room_provider_turns (
     request_id TEXT PRIMARY KEY,
     fingerprint TEXT NOT NULL,

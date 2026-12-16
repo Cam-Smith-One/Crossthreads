@@ -326,7 +326,14 @@ impl Daemon {
                         )
                     }
                     // A phone's message is signed with the phone's name.
-                    Request::RoomPost { room, text, to, .. } => Request::RoomPost {
+                    Request::RoomPost {
+                        room,
+                        text,
+                        to,
+                        task_id,
+                        ..
+                    } => Request::RoomPost {
+                        task_id,
                         room,
                         text,
                         to,

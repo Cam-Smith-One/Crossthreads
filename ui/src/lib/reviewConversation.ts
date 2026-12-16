@@ -76,6 +76,6 @@ export function contextText(context: ConversationContext) {
     rows.push("Review comment " + id + (path ? " · " + path + (line ? ":" + line : "") : "") + "\n" + body);
   }
   if (review?.diff) rows.push("Attached diff\n" + review.diff);
-  rows.push("Include " + taskId + " in your reply so it appears in this task conversation.");
+  rows.push("Reply with crossthreads_room_send and task_id=" + taskId + " to keep the reply in this conversation.");
   return rows.join("\n\n");
 }

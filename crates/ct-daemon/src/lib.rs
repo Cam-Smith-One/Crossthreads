@@ -32,6 +32,7 @@ mod local_speech;
 pub mod optimize;
 pub mod pairing;
 pub mod phone;
+mod project_browser;
 pub mod protocol;
 pub mod relay;
 pub mod resume;
@@ -41,6 +42,7 @@ pub mod schedule;
 pub mod setup;
 mod shared;
 mod standing;
+pub mod subagents;
 pub mod task_git_evidence;
 pub mod weekly;
 mod work;
@@ -602,10 +604,16 @@ impl Daemon {
             Request::RoomGather { me, room, timeout } => {
                 text_or_err(self.room_gather(&me, &room, timeout))
             }
+            Request::ProjectSubagents { room, index } => {
+                self.project_subagents(&room, index).unwrap_or_else(err)
+            }
             Request::RoomTasks { room } => text_or_err(self.room_board(&room)),
             Request::GrokBotRoom { room, enabled } => {
                 self.grok_room(&room, enabled).unwrap_or_else(err)
             }
+            Request::OpenProjectBrowser { room, task, voice } => self
+                .open_project_browser(&room, task.as_deref(), voice.as_deref())
+                .unwrap_or_else(err),
             Request::LocalSpeechStatus => local_speech::status(),
             Request::TranscribeLocalSpeech { wav } => {
                 local_speech::transcribe(&wav).unwrap_or_else(err)
@@ -708,17 +716,52 @@ impl Daemon {
                 text_or_err(self.room_release(&me, paths.as_deref()))
             }
             Request::RoomPost {
+                task_id,
                 room,
                 text,
                 to,
                 author,
             } => self
-                .room_post_human(&room, &text, to.as_deref(), author.as_deref())
+                .room_post_human_scoped(
+                    &room,
+                    &text,
+                    to.as_deref(),
+                    author.as_deref(),
+                    task_id.as_deref(),
+                )
                 .map(|id| Response::RoomPosted { id })
+                .unwrap_or_else(err),
+            Request::TaskMessages {
+                room,
+                task_id,
+                before,
+                limit,
+            } => self
+                .read_lock()
+                .task_messages(
+                    &rooms::room_id(&room),
+                    &task_id,
+                    before,
+                    limit.clamp(1, 500),
+                )
+                .map(|messages| Response::RoomMessages { messages })
                 .unwrap_or_else(err),
             Request::Rooms => self
                 .room_views()
                 .map(|rooms| Response::Rooms { rooms })
+                .unwrap_or_else(err),
+            Request::RoomMessagePage {
+                room,
+                before,
+                limit,
+            } => self
+                .read_lock()
+                .room_messages_before(
+                    &rooms::room_id(&room),
+                    before.unwrap_or(i64::MAX),
+                    limit.clamp(1, 500),
+                )
+                .map(|messages| Response::RoomMessages { messages })
                 .unwrap_or_else(err),
             Request::RoomMessages { room, after, limit } => {
                 let store = self.read_lock();
@@ -837,13 +880,30 @@ impl Daemon {
                     task_id.as_deref(),
                 )
                 .unwrap_or_else(err),
+            Request::CrewProjectFolder { room } => {
+                let room = crate::rooms::room_id(&room);
+                let folder = self
+                    .room_folder(&room)
+                    .filter(|path| {
+                        path.is_dir()
+                            && path
+                                .to_str()
+                                .is_some_and(|p| crate::rooms::room_id(p) == room)
+                    })
+                    .or_else(|| self.factory_project(&room, "").ok());
+                Response::ProjectFolder {
+                    folder: folder.and_then(|p| p.to_str().map(str::to_owned)),
+                }
+            }
             Request::ChooseProjectFolder => launch::choose_project_folder()
                 .map(|folder| Response::ProjectFolder { folder })
                 .unwrap_or_else(err),
             Request::FactoryCheckouts { room, project } => {
                 self.factory_checkouts(&room, &project).unwrap_or_else(err)
             }
-            Request::FactoryRuns { room } => self.factory_runs(&room).unwrap_or_else(err),
+            Request::FactoryRuns { room, task } => self
+                .factory_runs(&room, task.as_deref())
+                .unwrap_or_else(err),
             Request::ResumeFactoryRun { room, id } => {
                 self.resume_factory(&room, &id).unwrap_or_else(err)
             }

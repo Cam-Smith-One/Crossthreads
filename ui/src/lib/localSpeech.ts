@@ -36,12 +36,13 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
   try {context=new AudioContext({sampleRate:rate});}catch{context=new AudioContext();}
   let stream:MediaStream|undefined;
   let node:AudioWorkletNode|undefined;
-  let timer:number|undefined, flushTimer:number|undefined;
+  let timer:number|undefined, flushTimer:number|undefined, permissionTimer:number|undefined;
+  let abandoned=false;
   let rejectAudio:((reason:Error)=>void)|undefined;
   const release=()=>{
     stream?.getTracks().forEach(track=>track.stop());
     if(node){node.port.onmessage=null;node.port.close();node.disconnect();}
-    window.clearTimeout(timer);window.clearTimeout(flushTimer);
+    window.clearTimeout(timer);window.clearTimeout(flushTimer);window.clearTimeout(permissionTimer);
     if(context.state!=="closed")void context.close().catch(()=>{});
   };
   const cancel=()=>{rejectAudio?.(abort());release();};
@@ -50,10 +51,20 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
     // Resume while the original microphone gesture is active (including on WebKit).
     const resumed=context.resume();
     void resumed.catch(()=>{});
-    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true},video:false});
+    const requested=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true},video:false}).then(media=>{
+      if(abandoned || signal.aborted){media.getTracks().forEach(track=>track.stop());throw abort();}
+      // Retain the stream before resolving so even a timeout racing this microtask closes it.
+      stream=media;
+      return media;
+    });
+    const startupDeadline=new Promise<never>((_,reject)=>{
+      rejectAudio=reject;
+      permissionTimer=window.setTimeout(()=>reject(new Error(stream ? "Microphone audio did not start. Try again or open this project in your system browser." : "The microphone permission prompt did not respond. Allow microphone access or open this project in your system browser.")),12000);
+    });
+    [stream]=await Promise.race([Promise.all([requested,resumed]),startupDeadline]);
     if(signal.aborted)throw abort();
-    await resumed;
-    await context.audioWorklet.addModule("/local-speech-capture.js");
+    await Promise.race([context.audioWorklet.addModule("/local-speech-capture.js"),startupDeadline]);
+    window.clearTimeout(permissionTimer);
     if(signal.aborted)throw abort();
     const source=context.createMediaStreamSource(stream);
     node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit"});
@@ -78,6 +89,7 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
     if(signal.aborted)throw abort();
     return asBase64(speechWav(samples,context.sampleRate));
   } finally {
+    abandoned=true;
     signal.removeEventListener("abort",cancel);
     release();
   }

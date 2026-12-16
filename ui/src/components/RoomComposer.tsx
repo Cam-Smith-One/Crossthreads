@@ -1,3 +1,4 @@
+import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
 import { ArrowLeft, ArrowUp, Bookmark, ChevronDown, Code2, FolderGit2, Headphones, Laptop, ListTodo, Mic, Paperclip, Pencil, Phone, PhoneOff, Settings2, Square, Target, Trash2, Users, Volume2, Workflow } from "lucide-react";
 import { FactoryFields, useFactoryRun } from "./FactoryBrief";
@@ -5,11 +6,12 @@ import { PromptBox, PromptBoxActionsMenu } from "./PromptBox";
 import { appendTranscript, autoGrowTextarea, isModifierSubmitKeyEvent, isNonImeKey } from "@/lib/bbComposer";
 import { useGrokBot } from "./GrokBot";
 import { captureLocalSpeech, localSpeechSeconds } from "@/lib/localSpeech";
-import { localSpeechStatus, transcribeLocalSpeech, createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
+import { openProjectBrowser, localSpeechStatus, transcribeLocalSpeech, createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
 import { contextText, taskRoomLink, type ConversationContext } from "@/lib/reviewConversation";
 import { isVoiceReply } from "@/lib/roomVoice";
 import { useProjectAgentName, spokenAgentText, voiceHandoff } from "@/lib/projectAgents";
+import { ProjectCrew } from "./ProjectCrew";
 import { RoomAgentNames } from "./RoomAgentNames";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
@@ -18,6 +20,7 @@ import "./room-composer.css";
 
 interface Recognition {
   lang: string;
+  onstart?: (()=>void)|null;
   interimResults?: boolean;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }> & {isFinal?:boolean}> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
@@ -120,7 +123,10 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   const latestId = messages.reduce((id, m) => m.room === room.room ? Math.max(id, m.id) : id, 0);
   const reviewedVoice = React.useRef<"local"|"browser"|null>(null);
   const [localAvailable,setLocalAvailable]=React.useState(false);
+  const [openingBrowser,setOpeningBrowser]=React.useState(false);
   const [probingSpeech,setProbingSpeech]=React.useState(canUseModels);
+  const [speechCheck,setSpeechCheck]=React.useState(0);
+  const [probeFailed,setProbeFailed]=React.useState(false);
   const [service,setService]=React.useState<"local"|"browser"|null>(null);
   const [localPhase,setLocalPhase]=React.useState<"requesting"|"recording"|"transcribing"|null>(null);
   const localCapture=React.useRef<{controller:AbortController;stop?:()=>void}|null>(null);
@@ -129,12 +135,12 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     if(!canUseModels || !navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode==="undefined") {
       setLocalAvailable(false);setProbingSpeech(false);return;
     }
-    setProbingSpeech(true);
+    setProbeFailed(false);setProbingSpeech(true);
     localSpeechStatus().then(r=>{if(active)setLocalAvailable(r.available===true);})
-      .catch(()=>{if(active)setLocalAvailable(false);})
+      .catch(()=>{if(active){setLocalAvailable(false);setProbeFailed(true);}})
       .finally(()=>{if(active)setProbingSpeech(false);});
     return ()=>{active=false;};
-  },[canUseModels]);
+  },[canUseModels,speechCheck]);
   const [voiceOptions, setVoiceOptions] = React.useState(false);
   const [notice, setNotice] = React.useState("");
   React.useEffect(()=>{
@@ -143,6 +149,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     try {const message=sessionStorage.getItem(key);if(message){setNotice(message);sessionStorage.removeItem(key);}} catch { /* Optional. */ }
   },[room.room,context?.taskId]);
   const mic = React.useRef<Recognition | null>(null);
+  const speechStartTimer=React.useRef<number>();
   const cursor = React.useRef(0);
   const speech = window as SpeechWindow;
   const Recognizer = speech.SpeechRecognition ?? speech.webkitSpeechRecognition;
@@ -197,7 +204,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       setNotice(update);
       return update;
     }
-    if (!to.startsWith("provider/")) return postToRoom(room.room, text, to || undefined);
+    if (!to.startsWith("provider/")) return postToRoom(room.room, text, to || undefined, context?.taskId || taskId);
     const model = readyModels.find(m => m.author === to);
     if (!model) throw new Error("This model has changed. Choose an available participant.");
     const payload = JSON.stringify([room.room, to, text, taskId]);
@@ -245,7 +252,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   React.useEffect(() => {
     live.current = true;
     return () => {
-      live.current = false;
+      live.current = false;window.clearTimeout(speechStartTimer.current);
       localCapture.current?.controller.abort();localCapture.current=null;
       if (mic.current) {
         mic.current.onresult = mic.current.onerror = mic.current.onend = null;
@@ -268,9 +275,16 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     }
   }, [inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
 
+  function speechFailure(reason:string) {
+    reviewedVoice.current=null;
+    setVoiceOptions(true);
+    const denied=["not-allowed","service-not-allowed","NotAllowedError","SecurityError"].includes(reason);
+    setNotice(denied ? (/Mac/i.test(navigator.platform) ? "Allow microphone access in System Settings → Privacy & Security → Microphone for Crossthreads or your browser. In a browser, also allow this site to use the microphone." : "Allow microphone access in your device settings and this site’s permissions, then try again.") :
+      ["audio-capture","NotFoundError","NotReadableError"].includes(reason) ? "Connect or select an input microphone in your sound settings, then try again." : reason);
+  }
   function applyTranscript(spoken:string,direct:boolean) {
       if (!spoken || !live.current) return;
-      if (!direct) { setDraft(previous => appendTranscript(previous, spoken)); return; }
+      if (!direct || factoryMode) { setDraft(previous => appendTranscript(previous, spoken)); return; }
       setSending(true);
       const handoff = voiceHandoff(spoken, roster.current);
       if (handoff) {
@@ -306,7 +320,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       if(!result.text?.trim())throw new Error("No words were recognized. Try again or type your brief.");
       applyTranscript(result.text.trim(),direct);
     } catch(e) {
-      if(!controller.signal.aborted && live.current)setNotice(e instanceof DOMException && e.name==="NotAllowedError" ? "Microphone access was denied. Enable it in browser settings or type below." : "Local dictation: "+String(e).replace(/^Error:\s*/,""));
+      if(!controller.signal.aborted && live.current)speechFailure(e instanceof DOMException ? e.name : "Local dictation: "+String(e).replace(/^Error:\s*/,""));
     } finally {
       if(localCapture.current===capture){localCapture.current=null;setLocalPhase(null);setRecording(false);}
     }
@@ -323,20 +337,30 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     session.interimResults = true;
     setInterim("");
     let spoken = "";
+    let failed = false;
+    session.onstart=()=>window.clearTimeout(speechStartTimer.current);
+    speechStartTimer.current=window.setTimeout(()=>{
+      if(mic.current!==session)return;
+      mic.current=null;session.onend=session.onerror=session.onresult=null;session.abort();setRecording(false);setInterim("");
+      speechFailure("The browser did not start the microphone. Allow microphone access or open this project in your system browser.");
+    },12000);
     session.onresult = (e) => {
+      window.clearTimeout(speechStartTimer.current);
       const transcript = Array.from(e.results, result => result[0].transcript).join(" ").trim();
       spoken = transcript;
       setInterim(transcript);
     };
-    session.onerror = (e) => { spoken="";setInterim("");setNotice(e.error === "not-allowed" ? "Microphone access was denied. Enable it in browser settings or type below." : "Dictation stopped (" + e.error + "). You can try again or type."); };
+    session.onerror = e=>{failed=true;spoken="";setInterim("");speechFailure(e.error==="network" ? "The browser speech service could not connect. Check the speech service below or type your message." : e.error);};
     session.onend = () => {
+      window.clearTimeout(speechStartTimer.current);
       mic.current = null;
       setRecording(false);
       setInterim("");
+      if(!spoken && !failed)speechFailure("No words were recognized. Check your input microphone and try again.");
       applyTranscript(spoken,direct);
     };
     try { setNotice(""); session.start(); setRecording(true); }
-    catch { mic.current = null; setNotice("Microphone unavailable. You can type your message below."); }
+    catch(e) { window.clearTimeout(speechStartTimer.current);mic.current=null;setRecording(false);speechFailure(e instanceof DOMException ? e.name : "The browser could not start speech recognition. Check microphone access and try again."); }
   }
   function endCall() {
     if(localCapture.current)discardLocal();
@@ -411,6 +435,18 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     finally { submitLock.current=false;setSending(false); }
   }
 
+  async function openSpeechBrowser() {
+    if(openingBrowser)return;
+    setOpeningBrowser(true);
+    if(localCapture.current)discardLocal();
+    if(mic.current){window.clearTimeout(speechStartTimer.current);mic.current.onend=mic.current.onresult=mic.current.onerror=null;mic.current.abort();mic.current=null;setRecording(false);setInterim("");}
+    try {
+      await openProjectBrowser(room.room,context?.taskId,factoryMode ? undefined : (inCall ? target : requestedVoice || target) || undefined);
+      setNotice(factoryMode ? "Opened the project. In the browser, select Factory run, then Dictate brief. Your current draft stays here." : "Opened this project in your system browser. Allow microphone access there. Your current draft stays here.");
+    } catch(e) {setNotice(String(e).replace(/^Error:\s*/,""));}
+    finally {setOpeningBrowser(false);}
+  }
+  const browserLink=canUseModels && <Button type="button" size="sm" variant="outline" disabled={openingBrowser} onClick={openSpeechBrowser}>{openingBrowser?"Opening browser…":"Open in system browser"}</Button>;
   const serviceChoice = localAvailable && !!Recognizer && <label className="inline-flex items-center gap-1.5 text-xs">Speech service
     <NativeSelect className="h-7 w-auto" aria-label="Speech service" value={engine} disabled={recording || inCall}
       onChange={e=>{setService(e.target.value as "local"|"browser");reviewedVoice.current=null;}}>
@@ -446,7 +482,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
           <Phone className="size-4" />
         </span>
         <div className="min-w-32 flex-1">
-          <p className="text-sm font-semibold">{inCall ? "Speaking with " + label(target) : "Talk to an agent"}</p>
+          <p className="text-sm font-semibold">{inCall && <AgentMark agent={target}/>} {inCall ? "Speaking with " + label(target) : "Talk to an agent"}</p>
           <p className="text-xs text-muted-foreground">{inCall
             ? recording ? "Microphone on" : busyTarget ? "Waiting for the agent to listen again" : "Ready for your turn"
             : voiceSupported ? available.length + " available in this project" : "Voice input is unavailable in this browser. Type a message below."}</p>
@@ -468,6 +504,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
         </> : <Button type="button" size="sm" disabled={loading || recording || sending || !voiceListening}
           onClick={startCall}>Start voice session</Button>)}
       </div>
+      <button type="button" disabled={recording} className="mt-2 mr-2 text-xs text-muted-foreground underline" onClick={()=>setVoiceOptions(!voiceOptions)}>Microphone setup</button>{!voiceOptions && !recording && browserLink}
       {voiceSupported && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {inCall && route.length > 1 && <Button type="button" variant="outline" size="sm" disabled={sending || recording}
           onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft />Back to {label(route[route.length - 2])}</Button>}
@@ -477,9 +514,10 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
         <span>{inCall
           ? "Replies from " + label(target) + " play aloud. Say “switch to” followed by an agent’s name to hand over."
           : busyTarget ? "Waiting for " + label(voiceTarget) + " to listen. You can choose another listening agent."
-          : !available.length ? "Open an agent in this project and ask it to run /crossthreads listen."
+          : !available.length ? "Connect an agent to start a voice session."
           : speechNotice+" Your transcript goes to the project conversation."}</span>
       </div>}
+      {!inCall && !available.length && canUseModels && <ProjectCrew room={room.room}/>}
     </section>}
     {target.startsWith("grok-bot/") && <p className="text-xs text-muted-foreground">Sending creates a task and shares its text and included context with the bot’s relay.</p>}
     {panel === "options" && !inCall && <section id={panelId + "-options"} aria-label="Message options" className="room-composer-panel room-composer-options">
@@ -509,7 +547,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     <input type="file" ref={attachmentInput} accept="text/*,.md,.json,.yaml,.yml,.toml,.ts,.tsx,.js,.rs,.py,.diff,.patch" hidden onChange={e=>void attach(e.target.files)}/>
     <PromptBox editor={<>
       {mention && mentions.length>0 && <div className="room-mention-menu" role="listbox" id={panelId+"-mentions"} aria-label="Mention an agent">
-        {mentions.map((a,i)=><button type="button" role="option" aria-selected={choice%mentions.length===i} key={a.name} onMouseDown={e=>e.preventDefault()} onClick={()=>pickAgent(a.name)}><Users size={13}/>{a.label}<small>{a.status}</small></button>)}
+        {mentions.map((a,i)=><button type="button" role="option" aria-selected={choice%mentions.length===i} key={a.name} onMouseDown={e=>e.preventDefault()} onClick={()=>pickAgent(a.name)}><AgentMark agent={a.name}/>{a.label}<small>{a.status}</small></button>)}
       </div>}
       <Textarea ref={input} value={draft} readOnly={sending} onChange={e=>{
         const text=e.target.value, end=e.target.selectionStart;setDraft(text);setFactoryError("");
@@ -525,7 +563,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
           if(isModifierSubmitKeyEvent(e.nativeEvent) || plainEnter){e.preventDefault();e.currentTarget.form?.requestSubmit();}
         }}/>
       {recording && <div className="room-live-transcript" role="status"><Mic size={13}/>{interim || phaseLabel}
-        {localPhase && <button type="button" className="ml-auto underline" onClick={discardLocal}>Discard</button>}</div>}
+        {(!localPhase || localPhase==="requesting") && browserLink}{localPhase && <button type="button" className="ml-auto underline" onClick={discardLocal}>Discard</button>}</div>}
     </>} actions={<>
       <PromptBoxActionsMenu disabled={sending||recording} focusEditor={()=>input.current?.focus()} actions={[
         {label:"Attach text file",icon:Paperclip,run:()=>attachmentInput.current?.click()},
@@ -537,15 +575,15 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       ]}/>
       {canUseModels && <label className="room-composer-address" title="Composer mode"><Workflow/><span>{factoryMode?"Factory run":"Chat"}</span><ChevronDown/>
         <NativeSelect aria-label="Composer mode" disabled={sending||recording} value={mode} onChange={e=>changeMode(e.target.value as "chat"|"factory")}><option value="chat">Chat</option><option value="factory">Factory run</option></NativeSelect></label>}
-      {!inCall && !factoryMode && <label className="room-composer-address" title="Choose recipient"><Users/><span className="room-composer-recipient">{target ? label(target) : context?.review ? "Reviewer" : "Team"}</span><ChevronDown/>
+      {!inCall && !factoryMode && <label className="room-composer-address" title="Choose recipient">{target ? <AgentMark agent={target}/> : <Users/>}<span className="room-composer-recipient">{target ? label(target) : context?.review ? "Reviewer" : "Team"}</span><ChevronDown/>
         <NativeSelect aria-label="Address next message to" value={target} disabled={sending||recording} onChange={e=>{setMention(null);changeRoute([...route,e.target.value]);input.current?.focus();}}>
         {!context?.review ? <option value="">Everyone in the project</option> : !target && <option value="" disabled>Choose reviewer</option>}
         {target && !people.some(a=>a.name===target) && <option value={target}>{label(target)} · away</option>}
         {people.map(a=><option value={a.name} key={a.name}>{a.label} · {a.status}</option>)}</NativeSelect></label>}
       {!inCall && !factoryMode && route.length>1 && <Button type="button" variant="ghost" size="icon-sm" aria-label={"Back to "+(label(route[route.length-2])||"everyone")} onClick={()=>changeRoute(route.slice(0,-1))}><ArrowLeft/></Button>}
       <span className="room-composer-spacer"/>
-      {!inCall && canDictate && <Button type="button" size="icon-sm" variant={recording?"secondary":"ghost"} aria-label={recording?"Finish dictation":"Dictate brief"} title={recording?"Finish dictation":"Dictate into this message"}
-        disabled={sending || localPhase==="requesting" || localPhase==="transcribing"} onClick={()=>{if(recording || reviewedVoice.current===engine)dictate();else setVoiceOptions(!voiceOptions);}}>{recording?<Square/>:<Mic/>}</Button>}
+      {!inCall && <Button type="button" size="icon-sm" variant={recording?"secondary":"ghost"} aria-label={recording?"Finish dictation":"Dictate brief"} title={recording?"Finish dictation":"Dictate into this message"}
+        disabled={sending || localPhase==="requesting" || localPhase==="transcribing"} onClick={()=>{if(recording || (canDictate && reviewedVoice.current===engine))dictate();else setVoiceOptions(!voiceOptions);}}>{recording?<Square/>:<Mic/>}</Button>}
       {!factoryMode && !inCall && !recording && <Button ref={voiceButton} type="button" size="icon-sm" variant="ghost" aria-label="Voice call" title="Voice call" disabled={sending} aria-expanded={panel==="voice"}
         onClick={()=>{setVoiceOptions(false);setPanel(panel==="voice"?null:"voice");}}><Headphones/></Button>}
     </>} submit={<Button data-promptbox-submit-action="" type="submit" size="icon" className="room-composer-send" aria-label={factoryMode?"Start factory run":"Send message"} title={factoryMode?"Start factory run":"Send message"}
@@ -554,9 +592,10 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
         <span>{factoryMode?"Factory · "+(factory.allowed?"Draft PR allowed":"Review permissions"):context?"Task context":"Project conversation"}</span></div>}/>
     {factoryMode && new TextEncoder().encode(draft.trim()).length>8000 && <p role="alert" className="text-xs text-destructive">Shorten the brief to 8,000 UTF-8 bytes.</p>}
     {voiceOptions && !recording && <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
-      {serviceChoice}<span className="min-w-40 flex-1">{speechNotice} Review the transcript before sending.</span>
-      <Button type="button" size="sm" variant="secondary" disabled={sending}
-        onClick={() => { reviewedVoice.current = engine; setVoiceOptions(false); dictate(); }}><Mic />Start dictation</Button>
+      {browserLink}{serviceChoice}<span className="min-w-40 flex-1">{probingSpeech ? "Checking available speech services…" : canDictate ? speechNotice + " Review the transcript before sending." : !window.isSecureContext ? "Open the desktop app, localhost or an HTTPS connection to use your microphone." : probeFailed ? "Could not reach the local speech service. Check the desktop connection and try again." : "Speech input is unavailable here. Try the local desktop app or a browser that supports speech recognition."}</span>
+      <Button type="button" size="sm" variant="ghost" disabled={probingSpeech} onClick={()=>setSpeechCheck(n=>n+1)}>Check again</Button>
+      {canDictate && !inCall && <Button type="button" size="sm" variant="secondary" disabled={sending}
+        onClick={() => { reviewedVoice.current = engine; setVoiceOptions(false); dictate(); }}><Mic />Start dictation</Button>}
     </div>}
     <p role="status" className="empty:hidden text-xs text-muted-foreground">{notice || (recording && !localPhase ? "Listening… finish dictation to review your message." : "")}</p>
   </form>;

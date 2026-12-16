@@ -31,6 +31,6 @@ test("attached comments keep their location and oversized diffs are explicitly e
   const saved=reviewAttachment(review,input.room,input.taskId);
   assert.match(saved.diff,/excerpt truncated/);assert.ok(!saved.diff.includes("�"));
   const text=contextText({...input,review:saved});
-  assert.match(text,/src\/log\.rs:13/);assert.match(text,/Cover failure/);assert.match(text,/Include tk_ab in your reply/);
+  assert.match(text,/src\/log\.rs:13/);assert.match(text,/Cover failure/);assert.match(text,/task_id=tk_ab/);
   assert.ok(referencesTask(text,"tk_ab"));assert.ok(!referencesTask("tk_ab2 done","tk_ab"));
 });

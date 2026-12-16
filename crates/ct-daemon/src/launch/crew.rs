@@ -456,6 +456,9 @@ impl Daemon {
                 binary.display()
             )
         };
+        if request.launch {
+            self.remember_agent_tools(&room, &[(agent.clone(), &request.tool)])?;
+        }
         Ok(Response::CrewSession {
             project,
             room,

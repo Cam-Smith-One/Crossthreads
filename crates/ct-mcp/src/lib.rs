@@ -461,6 +461,7 @@ impl Server {
                             "text": { "type": "string", "description": "The message. Short: what you did, what you need, what's next." },
                             "room": { "type": "string", "description": "Your project root path (git rev-parse --show-toplevel), or a room name." },
                             "to": { "type": "string", "description": "Recipient name; omit to broadcast." },
+                            "task_id": { "type": "string", "description": "Task being answered. Pass its exact ID to associate this reply across devices." },
                             "wait": { "type": "boolean", "description": "Block for the reply (default true)." },
                             "timeout": { "type": "integer", "description": "Seconds to wait for a reply (default 50)." }
                         },
@@ -1275,6 +1276,26 @@ impl Server {
             Value::Object(map) => map.clone(),
             _ => serde_json::Map::new(),
         };
+        if name == "crossthreads_room_send" {
+            if let Some(value) = body.remove("task_id") {
+                let Some(task) = value.as_str().filter(|id| {
+                    id.strip_prefix("tk_").is_some_and(|v| {
+                        (1..=29).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                }) else {
+                    return tool_error("Invalid task_id");
+                };
+                if let Some(text) = body.get("text").and_then(Value::as_str) {
+                    if !text.trim().is_empty()
+                        && !text
+                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                            .any(|v| v == task)
+                    {
+                        body.insert("text".into(), json!(format!("{text}\n\n[{task}]")));
+                    }
+                }
+            }
+        }
         body.insert("op".into(), json!(op));
         let req: Request = match serde_json::from_value(Value::Object(body)) {
             Ok(req) => req,

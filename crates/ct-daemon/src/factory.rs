@@ -123,6 +123,22 @@ pub struct FactorySummary {
     task: Option<String>,
     status: String,
     brief: String,
+    #[serde(default)]
+    pub record: Option<FactoryRecord>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct FactoryRecord {
+    lead: String,
+    worker: String,
+    reviewer: String,
+    result: Option<String>,
+    head: Option<String>,
+    verdict: Option<String>,
+    review_text: Option<String>,
+    acknowledged: bool,
+    url: Option<String>,
+    checks: Vec<String>,
 }
 
 fn run_root() -> Result<PathBuf> {
@@ -152,6 +168,15 @@ fn runner_alive(pid: u32, dir: &Path) -> bool {
             .output()
             .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
     }
+}
+
+fn factory_agents(request: &FactoryRequest, id: &str) -> [(String, &'static str); 3] {
+    [
+        (&request.lead, "claude-code"),
+        (&request.worker, "codex"),
+        (&request.reviewer, "claude-code"),
+    ]
+    .map(|(name, tool)| (format!("{}-{}", name.trim().to_lowercase(), &id[..8]), tool))
 }
 
 fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
@@ -194,6 +219,26 @@ fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned(),
+        record: state["lead"].as_str().map(|lead| {
+            let string = |key: &str| state[key].as_str().map(str::to_owned);
+            FactoryRecord {
+                lead: lead.to_owned(),
+                worker: string("worker").unwrap_or_default(),
+                reviewer: string("reviewer").unwrap_or_default(),
+                head: string("head"),
+                verdict: string("verdict"),
+                review_text: string("review_text"),
+                result: string("result"),
+                url: string("url"),
+                acknowledged: state["acknowledged"].as_bool() == Some(true),
+                checks: state["checks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+            }
+        }),
         brief: request.brief.chars().take(180).collect(),
         task: state["task"].as_str().map(String::from),
         status: status.into(),
@@ -203,7 +248,7 @@ fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
 static LAUNCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Daemon {
-    fn factory_project(&self, room: &str, supplied: &str) -> Result<PathBuf> {
+    pub(crate) fn factory_project(&self, room: &str, supplied: &str) -> Result<PathBuf> {
         let device = self.device_name();
         let project = if !supplied.is_empty() {
             PathBuf::from(supplied)
@@ -254,7 +299,7 @@ impl Daemon {
         self.dispatch_factory(request, false)
     }
 
-    pub(crate) fn factory_runs(&self, room: &str) -> Result<Response> {
+    pub(crate) fn factory_runs(&self, room: &str, task: Option<&str>) -> Result<Response> {
         let mut runs = Vec::new();
         let root = run_root()?;
         if root.exists() {
@@ -266,7 +311,16 @@ impl Daemon {
                         .and_then(|b| serde_json::from_slice::<FactoryRequest>(&b).ok())
                     {
                         if request.room == room {
-                            runs.push((entry.metadata()?.modified()?, summarize(&path, &request)));
+                            // Import the exact role addresses of pre-existing runs as well.
+                            let run_id = entry.file_name();
+                            let id = run_id.to_string_lossy();
+                            if id.len() == 24 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                                self.remember_agent_tools(room, &factory_agents(&request, &id))?;
+                            }
+                            let summary = summarize(&path, &request);
+                            if task.is_none() || summary.task.as_deref() == task {
+                                runs.push((entry.metadata()?.modified()?, summary));
+                            }
                         }
                     }
                 }
@@ -375,6 +429,7 @@ impl Daemon {
             paths.extend(std::env::split_paths(
                 &std::env::var_os("PATH").unwrap_or_default(),
             ));
+            self.remember_agent_tools(&room, &factory_agents(&request, &id))?;
             let log = fs::File::create(run.join("runner.log"))?;
             let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
                 .arg("-I")

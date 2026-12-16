@@ -443,6 +443,7 @@ pub enum Request {
     },
     /// A message from the human, typed into the board.
     RoomPost {
+        task_id: Option<String>,
         room: String,
         text: String,
         #[serde(default)]
@@ -503,6 +504,11 @@ pub enum Request {
         enabled: Option<bool>,
     },
     LocalSpeechStatus,
+    OpenProjectBrowser {
+        room: String,
+        task: Option<String>,
+        voice: Option<String>,
+    },
     TranscribeLocalSpeech {
         wav: String,
     },
@@ -585,6 +591,12 @@ pub enum Request {
         id: String,
         allow: bool,
     },
+    /// Native parent and child session transcripts in this local project.
+    ProjectSubagents {
+        room: String,
+        #[serde(default)]
+        index: bool,
+    },
     /// The room's task board, as text.
     RoomTasks {
         #[serde(default)]
@@ -593,10 +605,23 @@ pub enum Request {
     /// Every room with its agents, turns and claims, for the board.
     Rooms,
     /// Messages in a room after id `after`, oldest first, for the board.
+    TaskMessages {
+        room: String,
+        task_id: String,
+        before: Option<i64>,
+        #[serde(default = "default_room_history")]
+        limit: usize,
+    },
     RoomMessages {
         room: String,
         #[serde(default)]
         after: i64,
+        #[serde(default = "default_room_history")]
+        limit: usize,
+    },
+    RoomMessagePage {
+        room: String,
+        before: Option<i64>,
         #[serde(default = "default_room_history")]
         limit: usize,
     },
@@ -719,6 +744,9 @@ pub enum Request {
         cwd: String,
     },
     /// Ask the local user to select a project folder.
+    CrewProjectFolder {
+        room: String,
+    },
     ChooseProjectFolder,
     RoomProviders,
     RoomProviderModels {
@@ -744,6 +772,7 @@ pub enum Request {
     StartFactoryRun(FactoryRequest),
     FactoryRuns {
         room: String,
+        task: Option<String>,
     },
     ResumeFactoryRun {
         room: String,
@@ -996,6 +1025,9 @@ pub enum Response {
     },
     GrokBotSync {
         id: Option<String>,
+    },
+    ProjectSubagents {
+        agents: Vec<crate::subagents::Agent>,
     },
     TaskChanges(crate::rooms::crew::evidence::TaskChanges),
     Pong,

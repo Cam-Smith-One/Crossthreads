@@ -35,3 +35,35 @@ test("worklet flushes a short recording on stop and auto-finishes once at the ma
   assert.equal(full.process([[new Float32Array(128)]]),false);
   assert.deepEqual(sent,[128,640000]);
 });
+
+test("silent permission prompts time out and a late microphone grant stops immediately", async () => {
+  const {captureLocalSpeech}=await import("../src/lib/localSpeech.ts");
+  let timeout, grant, closed=0, stopped=0;
+  const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,"navigator");
+  const originalWindow=globalThis.window, originalContext=globalThis.AudioContext;
+  try {
+    globalThis.window={setTimeout(fn,ms){assert.equal(ms,12000);timeout=fn;return 1;},clearTimeout(){}};
+    globalThis.AudioContext=class {state="running";resume(){return Promise.resolve();}close(){this.state="closed";closed++;return Promise.resolve();}};
+    Object.defineProperty(globalThis,"navigator",{configurable:true,value:{mediaDevices:{getUserMedia(){return new Promise(resolve=>{grant=resolve;});}}}});
+    const pending=captureLocalSpeech(new AbortController().signal,()=>assert.fail("capture started"));
+    timeout();
+    await assert.rejects(pending,/permission prompt did not respond/);
+    grant({getTracks:()=>[{stop(){stopped++;}}]});
+    await Promise.resolve();
+    assert.equal(closed,1);assert.equal(stopped,1);
+    for(const stage of ["resume","worklet"]){
+      globalThis.AudioContext.prototype.resume=()=>stage==="resume"?new Promise(()=>{}):Promise.resolve();
+      globalThis.AudioContext.prototype.audioWorklet={addModule:()=>new Promise(()=>{})};
+      const startup=captureLocalSpeech(new AbortController().signal,()=>assert.fail("capture started"));
+      grant({getTracks:()=>[{stop(){stopped++;}}]});
+      await new Promise(resolve=>setImmediate(resolve));
+      timeout();
+      await assert.rejects(startup,/Microphone audio did not start/);
+    }
+    assert.equal(closed,3);assert.equal(stopped,3);
+  } finally {
+    if(originalNavigator)Object.defineProperty(globalThis,"navigator",originalNavigator);else delete globalThis.navigator;
+    if(originalWindow===undefined)delete globalThis.window;else globalThis.window=originalWindow;
+    if(originalContext===undefined)delete globalThis.AudioContext;else globalThis.AudioContext=originalContext;
+  }
+});

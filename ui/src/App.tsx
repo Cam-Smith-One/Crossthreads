@@ -367,7 +367,7 @@ export function App() {
               />
             )}
             <div className={page === "rooms" ? "" : "hidden"}>
-              <RoomsPage canManageCrew={!!session && !phone} onRooms={setRooms} active={page === "rooms"} onError={onError} canPost={!!session?.can_post} onListening={setRoomsListening} onAsks={setAgentAsks} />
+              <RoomsPage onOpenThread={setOpenThread} onOpenSession={id => setTranscript({id})} canManageCrew={!!session && !phone} onRooms={setRooms} active={page === "rooms"} onError={onError} canPost={!!session?.can_post} onListening={setRoomsListening} onAsks={setAgentAsks} />
             </div>
           </div>
         </main>

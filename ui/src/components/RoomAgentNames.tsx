@@ -1,3 +1,4 @@
+import { AgentMark } from "@/components/AgentMark";
 import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { getProjectAgentNames, saveProjectAgentNames, useProjectAgentName } from "@/lib/projectAgents";
@@ -20,7 +21,7 @@ export function RoomAgentNames({ room, agents }: {room: string; agents: {name: s
       <form className="space-y-3" onSubmit={e => {e.preventDefault(); e.stopPropagation(); saveProjectAgentNames(room, draft); setOpen(false);}}>
         <div className="max-h-[55vh] space-y-3 overflow-y-auto">
           {agents.map(agent => <label key={agent.name} className="desk-field">
-            <span>{label(agent.name, agent.label)} <code className="break-all text-xs font-normal text-muted-foreground">{agent.name}</code></span>
+            <span><AgentMark agent={agent.name}/> {label(agent.name, agent.label)} <code className="break-all text-xs font-normal text-muted-foreground">{agent.name}</code></span>
             <Input maxLength={120} placeholder={agent.label} value={draft[agent.name.toLowerCase()] ?? initial[agent.name.toLowerCase()] ?? ""}
               onChange={e => setDraft(previous => ({...previous,[agent.name.toLowerCase()]:e.target.value}))} />
           </label>)}

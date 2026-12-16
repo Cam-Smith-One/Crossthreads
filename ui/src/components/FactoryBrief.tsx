@@ -1,3 +1,4 @@
+import { AgentMark } from "@/components/AgentMark";
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderOpen, GitPullRequest } from "lucide-react";
 import { chooseProjectFolder, factoryCheckouts, startFactoryRun, type FactoryCheckout, type FactoryBrief, type RoomView } from "@/api";
@@ -85,7 +86,7 @@ export function FactoryFields({room,run,busy}:{room:RoomView;run:ReturnType<type
   }
   return <div className="room-factory-context" aria-label="Factory run settings">
     <div className="room-factory-roles"><GitPullRequest size={14} aria-hidden="true"/>
-      {roles.map((role,i)=><span key={role.key}>{i>0 && <span aria-hidden="true">→ </span>}<button type="button" aria-label={"Edit "+role.title} aria-expanded={editing} onClick={()=>setEditing(!editing)}>{setup[role.key] || role.initial}<small>{role.key}</small></button></span>)}
+      {roles.map((role,i)=><span key={role.key}>{i>0 && <span aria-hidden="true">→ </span>}<button type="button" aria-label={"Edit "+role.title} aria-expanded={editing} onClick={()=>setEditing(!editing)}><AgentMark tech={role.key==="worker"?"codex":"claude-code"}/> {setup[role.key] || role.initial}<small>{role.key}</small></button></span>)}
       <button type="button" className="room-factory-config" aria-expanded={editing} onClick={()=>setEditing(!editing)}>{editing ? "Done" : "Configure"}</button>
     </div>
     <div className="room-factory-base">

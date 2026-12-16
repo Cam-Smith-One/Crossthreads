@@ -26,10 +26,18 @@ function ticketFromLink(link: string) {
   if (url.origin !== location.origin || url.username || url.password) {
     throw new Error(`Use a sign-in link for ${location.origin}. The link you pasted belongs to a different address.`);
   }
-  if (url.pathname !== "/login" || url.search || !/^#[a-f0-9]{48}$/.test(url.hash)) {
+  const [token, context] = url.hash.slice(1).split("?", 2);
+  if (url.pathname !== "/login" || url.search || !/^[a-f0-9]{48}$/.test(token)) {
     throw new Error("Paste the complete /login link issued by Crossthreads.");
   }
-  return url.hash.slice(1);
+  const params = new URLSearchParams(context);
+  const room = params.get("room");
+  const route = new URLSearchParams();
+  for (const key of ["task", "voice"]) {
+    const value = params.get(key);
+    if (value) route.set(key,value);
+  }
+  return {token, project:room ? "#/rooms/" + encodeURIComponent(room) + (route.size ? "?" + route : "") : ""};
 }
 
 export function SignIn() {
@@ -49,10 +57,11 @@ export function SignIn() {
     setBusy(true);
     setLink("");
     try {
-      await redeemSignInTicket(ticketFromLink(raw));
+      const {token,project} = ticketFromLink(raw);
+      await redeemSignInTicket(token);
       try { sessionStorage.removeItem(RETURN_ROUTE); } catch { /* Private browsing. */ }
       // Restore only the app's hash route. Reload also refreshes App's signedOut state.
-      history.replaceState(null, "", "/" + returnTo);
+      history.replaceState(null, "", "/" + (project || returnTo));
       location.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed. Get a fresh link and try again.");

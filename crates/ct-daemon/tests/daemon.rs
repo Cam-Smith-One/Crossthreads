@@ -1480,6 +1480,7 @@ fn rooms_turn_cap_holds_until_done_or_the_human_steps_in() {
     // The human extends it from the board.
     let Response::RoomPosted { .. } = client
         .call(&Request::RoomPost {
+            task_id: None,
             room: "cap".into(),
             text: "keep going".into(),
             to: None,
@@ -1506,6 +1507,7 @@ fn rooms_turn_cap_holds_until_done_or_the_human_steps_in() {
     assert!(matches!(
         client
             .call(&Request::RoomPost {
+                task_id: None,
                 room: "cap".into(),
                 text: "  ".into(),
                 to: None,

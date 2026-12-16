@@ -732,6 +732,7 @@ dependencies = [
  "ct-core",
  "ct-embed",
  "ct-store",
+ "serde_json",
 ]
 
 [[package]]

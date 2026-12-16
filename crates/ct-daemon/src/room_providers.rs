@@ -352,6 +352,10 @@ impl Daemon {
                 false,
                 ts.timestamp(),
             )?;
+            if let Some(task) = &task {
+                store.link_task_post(&task.id, user)?;
+                store.link_task_post(&task.id, reply)?;
+            }
             let lead_note = note
                 .map(|(lead, msg)| {
                     store.room_post(&room, &author, &msg, Some(&lead), false, ts.timestamp())

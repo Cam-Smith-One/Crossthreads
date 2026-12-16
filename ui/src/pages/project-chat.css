@@ -96,3 +96,22 @@
  .project-workbench {gap:0}
  .project-open-tabs span {max-width:16ch}
 }
+
+.agent-provider-mark { display:inline-flex; align-items:center; justify-content:center; width:1.05em; height:1.05em; flex:none; vertical-align:-.12em; color:inherit; }
+.agent-provider-mark i { width:100%; height:100%; background:currentColor; mask-size:contain; mask-position:center; mask-repeat:no-repeat; }
+.agent-provider-mark[data-tech="claude-code"] { color:#bd6144; }
+.agent-provider-mark[data-tech="gemini-cli"] { color:#5279d4; }
+.dark .agent-provider-mark[data-tech="claude-code"] { color:#ed967a; }
+.dark .agent-provider-mark[data-tech="gemini-cli"] { color:#9cb7ff; }
+
+.project-agent-chip { display:inline-flex; align-items:center; gap:.28rem; }
+.project-load-history { display:block; margin:.35rem auto .8rem; padding:.25rem .75rem; border-radius:1rem; border:1px solid hsl(var(--border)); color:hsl(var(--muted-foreground)); font-size:.75rem; }
+.project-run-record { border-top:1px solid hsl(var(--border)); background:hsl(var(--card)); color:hsl(var(--foreground)); flex:none; font-size:12px; }
+.project-run-record summary { display:flex; align-items:center; gap:.5rem; cursor:pointer; padding:.5rem 1rem; list-style:none; }
+.project-run-record[open] summary > svg { transform:rotate(90deg); }
+.project-run-record summary span,.project-run-record summary code { color:hsl(var(--muted-foreground)); }
+.project-run-record summary code {margin-left:auto;}
+.project-run-record ol { margin:0 1rem .6rem; padding:0 0 0 1.8rem; list-style:decimal; max-height:min(24vh,220px); overflow:auto; }
+.project-run-record li {padding:.3rem 0 .3rem .25rem;}
+.project-run-record li p {white-space:pre-wrap; overflow-wrap:anywhere; color:hsl(var(--muted-foreground));}
+.project-run-record li a {display:inline-flex; align-items:center; gap:.3rem; text-decoration:underline;}

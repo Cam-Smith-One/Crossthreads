@@ -131,7 +131,115 @@ fn message(r: &rusqlite::Row<'_>) -> rusqlite::Result<RoomMessage> {
 
 const COLS: &str = "id, ts, room, author, recipient, text, human, device";
 
+fn task_tokens(text: &str) -> impl Iterator<Item = &str> + Clone {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .filter(|s| {
+            s.strip_prefix("tk_")
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+}
+
+fn addressed_reply(prompt: &RoomMessage, reply: &RoomMessage, owner: &str, creator: &str) -> bool {
+    let human = |s: &str| s == "human" || s == "you";
+    let same = |a: &str, b: &str| a == b || human(a) && human(b);
+    let age = reply.ts.saturating_sub(prompt.ts);
+    let Some(to) = &prompt.to else { return false };
+    prompt.device.is_none()
+        && reply.device.is_none()
+        && (0..=180).contains(&age)
+        && (same(to, &reply.author) || reply.human && human(to))
+        && reply
+            .to
+            .as_deref()
+            .is_some_and(|r| same(r, &prompt.author) || prompt.human && human(r))
+        && ((prompt.author == owner && (reply.human || reply.author == creator))
+            || (reply.author == owner && (prompt.human || prompt.author == creator)))
+}
+
 impl Store {
+    pub fn link_task_post(&self, task: &str, message: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO room_task_posts(task_id,message_id)
+             SELECT t.id,m.id FROM room_tasks t JOIN room_messages m ON m.room=t.room WHERE t.id=?1 AND m.id=?2",
+            params![task, message])?;
+        Ok(())
+    }
+
+    /// Page the task itself, independently of the project's visible history window.
+    pub fn task_messages(
+        &self,
+        room: &str,
+        task: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<RoomMessage>> {
+        let assignment = self.task(task)?.filter(|t| t.room == room);
+        let Some(assignment) = assignment else {
+            return Ok(Vec::new());
+        };
+        let first_conflict: Option<i64> = self.conn.query_row(
+            "SELECT MIN(created) FROM room_tasks WHERE room=?1 AND owner=?2 AND id<>?3",
+            params![room, assignment.owner, task],
+            |r| r.get(0),
+        )?;
+        // Read only explicit candidates, their immediate replies, and receipt-linked replies.
+        // Apply the cursor to results, not anchors: a provider can answer outside the prompt's page.
+        let sql = format!("WITH anchors AS MATERIALIZED (
+            SELECT id FROM room_messages WHERE room=?1 AND id<?3 AND instr(text,?2)>0
+            UNION SELECT message_id FROM room_task_posts WHERE task_id=?2 AND message_id<?3
+        ), candidates(id,anchor,kind) AS (
+            SELECT id,id,0 FROM anchors
+            UNION ALL SELECT (SELECT m.id FROM room_messages m WHERE m.room=?1 AND m.id>a.id ORDER BY m.id LIMIT 1),a.id,1 FROM anchors a
+            UNION ALL SELECT p.reply_id,p.user_id,2 FROM room_provider_turns p JOIN anchors a ON a.id=p.user_id
+        ) SELECT {} , c.anchor,c.kind FROM candidates c JOIN room_messages m ON m.id=c.id
+          WHERE m.room=?1 AND m.id<?3 AND (c.kind=0 OR NOT EXISTS (SELECT 1 FROM room_task_posts x WHERE x.message_id=m.id AND x.task_id<>?2)) ORDER BY m.id DESC,c.kind",
+            COLS.split(", ").map(|c| format!("m.{c}")).collect::<Vec<_>>().join(","));
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(params![room, task, before.unwrap_or(i64::MAX)])?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next()? {
+            let m = message(row)?;
+            if result
+                .last()
+                .is_some_and(|last: &RoomMessage| last.id == m.id)
+            {
+                continue;
+            }
+            let anchor: i64 = row.get(8)?;
+            let kind: i64 = row.get(9)?;
+            let Some(prompt) = self.room_message(anchor)? else {
+                continue;
+            };
+            let (marked, linked): (bool, bool) = self.conn.query_row(
+                "SELECT COUNT(*)>0, COALESCE(MAX(task_id=?1),0) FROM room_task_posts WHERE message_id=?2",
+                params![task, anchor], |r| Ok((r.get(0)?,r.get(1)?)),
+            )?;
+            let mut ids = task_tokens(&prompt.text);
+            let explicit = if marked {
+                linked
+            } else {
+                ids.clone().any(|id| id == task)
+            };
+            if !explicit {
+                continue;
+            }
+            if kind == 1
+                && (first_conflict.is_some_and(|at| at / 1000 <= m.ts)
+                    || ids.any(|id| id != task)
+                    || task_tokens(&m.text).next().is_some()
+                    || !addressed_reply(&prompt, &m, &assignment.owner, &assignment.created_by))
+            {
+                continue;
+            }
+            result.push(m);
+            if result.len() >= limit {
+                break;
+            }
+        }
+        result.reverse();
+        Ok(result)
+    }
+
     /// Add a message and return its id.
     pub fn room_post(
         &self,
@@ -349,6 +457,23 @@ impl Store {
         ))?;
         let mut rows = stmt
             .query_map(params![room, limit as i64], message)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
+    /// Return the page immediately preceding the exclusive message cursor.
+    pub fn room_messages_before(
+        &self,
+        room: &str,
+        before: i64,
+        limit: usize,
+    ) -> Result<Vec<RoomMessage>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLS} FROM room_messages WHERE room = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+        ))?;
+        let mut rows = stmt
+            .query_map(params![room, before, limit as i64], message)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.reverse();
         Ok(rows)

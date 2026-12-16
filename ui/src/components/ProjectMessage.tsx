@@ -1,4 +1,7 @@
-import { ArrowRight, CheckCheck, CornerDownRight, GitPullRequest } from "lucide-react";
+import { AgentMark } from "@/components/AgentMark";
+import { ArrowRight, Check, ChevronRight, CircleAlert, Clock3, ExternalLink, GitCommitHorizontal, GitPullRequest, ListChecks, Workflow } from "lucide-react";
+import { projectActivity, type ProjectActivity } from "@/lib/projectActivity";
+import "./project-activity.css";
 import type { RoomMessage, RoomTask } from "@/api";
 import { friendlyAgentText } from "@/lib/projectAgents";
 import { taskRoomLink } from "@/lib/reviewConversation";
@@ -12,16 +15,6 @@ export function identityTone(name: string) {
   let hash = 0;
   for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   return String(hash % 5);
-}
-
-function receipt(text: string) {
-  const [line, ...lines] = text.split("\n");
-  const assignment = /^Task (tk_[a-f\d]+) for you: (.+)$/i.exec(line);
-  if (assignment) return {id:assignment[1], title:assignment[2], action:"Assigned task", body:lines.join("\n").replace(/\n?When you start, call crossthreads_task\([\s\S]*$/, "").trim(), icon:CornerDownRight};
-  const state = /^(tk_[a-f\d]+) is (doing|done|blocked|cancelled|todo): (.+)$/i.exec(line);
-  if (state) return {id:state[1], title:state[3], action:({doing:"Started task",done:"Returned result",blocked:"Needs help",cancelled:"Cancelled task",todo:"Queued task"} as Record<string,string>)[state[2].toLowerCase()], body:lines.join("\n"), icon:CheckCheck};
-  const decision = /^(APPROVE|REQUEST_CHANGES) (rv_[a-f\d]+) ([a-f\d]{40,64}) (tk_[a-f\d]+)$/i.exec(line.trim());
-  if (decision) return {id:decision[4], title:decision[3].slice(0,10), action:decision[1].toUpperCase()==="APPROVE" ? "Submitted approval" : "Requested changes", body:lines.join("\n"), icon:GitPullRequest};
 }
 
 /** Preserve the transcript text and make explicit web links usable. */
@@ -48,26 +41,47 @@ function MessageBody({text}: {text:string}) {
   return <div className="project-message-text">{linkedText(lead)}<details className="project-more"><summary>Read full message</summary><div>{linkedText(text.slice(lead.length))}</div></details></div>;
 }
 
+// Activity icon/text rows and bounded output disclosure adapted from get-bb/bb
+// packages/shared-ui/src/components/ui/activity-row{,-styles}.tsx and ToolCallDetailBlock.tsx.
+// Copyright the BB contributors, MIT (public/licenses/bb-MIT.txt).
+const activityHeadingClass:Record<ProjectActivity["state"],string>={
+  step:"rounded-md bg-background/70 px-2 py-1 ring-1 ring-border/60",
+  waiting:"rounded-md px-2 py-0.5",
+  done:"rounded-md px-2 py-0.5",
+  blocked:"rounded-md bg-destructive/5 px-2 py-1 ring-1 ring-destructive/20",
+};
+function ActivityReceipt({item,message,task,label}:{item:ProjectActivity;message:RoomMessage;task?:RoomTask;label:(alias:string)=>string}) {
+  const Icon=item.pull ? GitPullRequest : item.state==="blocked" ? CircleAlert : item.state==="done" ? Check : item.state==="waiting" ? Clock3 : Workflow;
+  const summary=item.summary && friendlyAgentText(item.summary,label);
+  return <div className="agent-activity" data-state={item.state}>
+    <div className={"agent-activity-heading "+activityHeadingClass[item.state]}><Icon size={15} aria-hidden="true"/><strong>{item.title}</strong></div>
+    {summary && <p className="agent-activity-summary">{linkedText(summary.length>260 ? summary.slice(0,257).trimEnd()+"…" : summary)}</p>}
+    {(item.commit || item.pull || task) && <div className="agent-activity-meta">
+      {item.commit && <code title={item.commit}><GitCommitHorizontal size={13}/>{item.commit.slice(0,12)}</code>}
+      {item.pull && <a href={item.pull} target="_blank" rel="noreferrer">Draft PR #{item.pull.split("/").pop()}<ExternalLink size={12}/></a>}
+      {task && <a href={taskRoomLink(message.room,task.id)}>View task<ChevronRight size={12}/></a>}
+    </div>}
+    {!!item.checks?.length && <details className="agent-activity-checks"><summary><ListChecks size={14}/>{item.checks.length} checks passed<ChevronRight size={12}/></summary>
+      <ul>{item.checks.map((check,i)=><li key={i}><Check size={12}/>{check}</li>)}</ul></details>}
+    <details className="agent-activity-output"><summary><ChevronRight size={12}/>Original message</summary><div>{linkedText(message.text)}</div></details>
+  </div>;
+}
+
 export function ProjectMessage({message:m, grouped, label, tasks}: {
   message: RoomMessage; grouped:boolean; label:(alias:string)=>string; tasks:RoomTask[];
 }) {
   const author = m.device ? m.author + "@" + m.device : m.author;
   const name = m.human ? "You" : label(author);
-  const item = !m.human ? receipt(m.text) : undefined;
-  const task = item && tasks.find(t=>t.id===item.id);
+  const item = projectActivity(m.author,m.text,m.human);
+  const task = item && tasks.find(t=>t.id===item.task);
   const time = new Date(m.ts * 1000);
   return <article className="project-message" data-human={m.human} data-grouped={grouped} aria-label={"Message from " + name}>
     {!grouped && <span className="project-avatar" aria-hidden="true" data-tone={m.human ? "you" : identityTone(author)}>{initials(name)}</span>}
     <div className="project-message-content">
-      {!grouped && <header><strong title={author}>{name}</strong>
-        {m.to && <span className="project-recipient"><ArrowRight size={11} aria-label="to"/>{label(m.to)}</span>}
+      {(!grouped || item) && <header><strong title={author}>{!m.human && <><AgentMark agent={author}/> </>}{name}</strong>
+        {m.to && <span className="project-recipient"><ArrowRight size={11} aria-label="to"/>{m.to!=="human" && <AgentMark agent={m.to}/>}{label(m.to)}</span>}
         <time dateTime={time.toISOString()} title={time.toLocaleString()}>{time.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"})}</time></header>}
-      {item ? <div className="project-receipt">
-        <span className="project-receipt-kind"><item.icon size={14}/>{item.action}</span>
-        {task ? <a href={taskRoomLink(m.room,task.id)}>{friendlyAgentText(item.title,label)}</a> : <strong>{friendlyAgentText(item.title,label)}</strong>}
-        {item.body && <MessageBody text={friendlyAgentText(item.body,label)}/>}
-        <details><summary>Original message</summary><pre>{m.text}</pre></details>
-      </div> : <MessageBody text={friendlyAgentText(m.text,label)}/>}
+      {item ? <ActivityReceipt item={item} task={task} message={m} label={label}/> : <MessageBody text={friendlyAgentText(m.text,label)}/>}
     </div>
   </article>;
 }

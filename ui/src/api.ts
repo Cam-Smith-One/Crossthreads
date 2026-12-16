@@ -815,10 +815,10 @@ export interface ThreadDetail extends ThreadSummary {
 
 /** Threads on this device and, with federation set up, on every reachable
  * peer. `unreachable` names approved devices that didn't answer. */
-export async function getThreads(): Promise<{ threads: ThreadSummary[]; unreachable: string[] }> {
+export async function getThreads(repo?: string): Promise<{ threads: ThreadSummary[]; unreachable: string[] }> {
   const data = await rpc<{ threads: ThreadSummary[]; unreachable?: string[] }>({
     op: "threads",
-    filters: {},
+    filters: repo ? { repo } : {},
   });
   return { threads: data.threads ?? [], unreachable: data.unreachable ?? [] };
 }
@@ -1020,6 +1020,7 @@ export interface RoomView {
   max_turns: number;
   last_ts: number;
   agents: RoomAgent[];
+  agent_tools?: Record<string,string>;
   /** The latest agent message closed the exchange with DONE. */
   closed: boolean;
   claims: RoomClaim[];
@@ -1090,7 +1091,17 @@ export async function getRooms(): Promise<RoomView[]> {
   return data.rooms ?? [];
 }
 
+export async function getRoomMessagePage(room:string, before?:number, limit=80):Promise<RoomMessage[]> {
+  const data=await rpc<{messages:RoomMessage[]}>({op:"room_message_page",room,before,limit});
+  return data.messages;
+}
+
 /** Messages in a room after id `after`, oldest first. */
+export async function getTaskMessages(room: string, taskId: string, before?: number, limit = 100): Promise<RoomMessage[]> {
+  const { messages } = await rpc<{ messages: RoomMessage[] }>({ op: "task_messages", room, task_id: taskId, before, limit });
+  return messages;
+}
+
 export async function getRoomMessages(room: string, after = 0): Promise<RoomMessage[]> {
   const data = await rpc<{ messages: RoomMessage[] }>({
     op: "room_messages",
@@ -1102,9 +1113,10 @@ export async function getRoomMessages(room: string, after = 0): Promise<RoomMess
 }
 
 /** Post as the human. Agents treat these as instructions that override theirs. */
-export async function postToRoom(room: string, text: string, to?: string): Promise<number> {
+export async function postToRoom(room: string, text: string, to?: string, taskId?: string): Promise<number> {
   const data = await rpc<{ id: number }>({
     op: "room_post",
+    task_id: taskId,
     room,
     text,
     ...(to ? { to } : {}),
@@ -1133,6 +1145,8 @@ export interface CrewLaunch {
 }
 
 /** Preflight or open a specific member of a project crew on this computer. */
+export const crewProjectFolder = (room:string) => rpc<{folder:string|null}>({op:"crew_project_folder",room});
+
 export async function chooseProjectFolder(): Promise<string | null> {
   const result = await rpc<{ folder: string | null }>({ op: "choose_project_folder" });
   return result.folder;
@@ -1304,14 +1318,31 @@ export function startFactoryRun(request: FactoryBrief) {
   return rpc<{id: string}>({op: "start_factory_run", ...request});
 }
 
+export const openProjectBrowser = (room:string,task?:string,voice?:string) => rpc<{ok:boolean}>({op:"open_project_browser",room,task,voice});
 export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
 export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
 
+export interface FactoryRecord {
+  lead:string; worker:string; reviewer:string; result?:string|null; head?:string|null;
+  verdict?:string|null; review_text?:string|null; acknowledged:boolean; url?:string|null; checks:string[];
+}
 export interface FactoryRunSummary {
+  record?:FactoryRecord|null;
   id:string;
   task?:string|null;
   status:"running"|"stopped"|"finished";
   brief:string;
 }
-export const factoryRuns = (room:string) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room});
+export const factoryRuns = (room:string,task?:string) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room,task});
 export const resumeFactoryRun = (room:string,id:string) => rpc<{id:string}>({op:"resume_factory_run",room,id});
+
+export interface ProjectSubagent {
+  id: string;
+  title: string;
+  tool: string;
+  parent: string;
+  parent_id: string | null;
+  parent_title: string | null;
+}
+export const getProjectSubagents = (room: string, signal?: AbortSignal, index = false) =>
+  rpc<{ agents: ProjectSubagent[] }>({op: "project_subagents", room, index}, signal);

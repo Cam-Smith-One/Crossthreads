@@ -336,7 +336,9 @@ pub fn allowed(req: &Request, phone: &PhoneInfo) -> Result<(), &'static str> {
         | R::Thread { .. }
         | R::ThreadHandoff { .. }
         | R::Rooms
+        | R::TaskMessages { .. }
         | R::RoomMessages { .. }
+        | R::RoomMessagePage { .. }
         | R::RoomHistory { .. }
         | R::Saved
         | R::Resume { .. } => Ok(()),
@@ -443,6 +445,7 @@ mod tests {
         };
         assert!(allowed(&Request::Rooms, &phone).is_ok());
         let post = Request::RoomPost {
+            task_id: None,
             room: "r".into(),
             text: "hi".into(),
             to: None,

@@ -1,8 +1,10 @@
+import { AgentMark } from "./AgentMark";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FolderGit2, Headphones, Plus, Radio, Users, X } from "lucide-react";
-import { chooseProjectFolder, crewSession, getRoomMessages, getRooms, recentFolders, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
+import { chooseProjectFolder, crewProjectFolder, crewSession, getRoomMessages, getRooms, recentFolders, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
 import { GitProjectPicker, rememberGitCandidate } from "./GitProjectPicker";
 import { friendlyAgentText, projectAgentName, saveProjectAgentNames, useProjectAgentName } from "@/lib/projectAgents";
+import { projectCheckout, rememberCheckout } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
@@ -36,9 +38,9 @@ function validTeam(value: Partial<Team>): value is Team {
     && value.members.some(m => m.alias === value.lead);
 }
 
-function restore(): Run | null {
+function restore(storage: string): Run | null {
   try {
-    const r = JSON.parse(sessionStorage.getItem(STORAGE) || "null");
+    const r = JSON.parse(sessionStorage.getItem(storage) || "null");
     if (!r || !/^[a-f0-9]{16}$/.test(r.id) || typeof r.project !== "string" || typeof r.room !== "string"
       || typeof r.goal !== "string" || !Array.isArray(r.opened)) return null;
     if (!r.members && TOOLS.includes(r.lead)) {
@@ -111,10 +113,11 @@ function Receipt({ run }: { run: Run }) {
   return <div className="space-y-2 rounded-lg border bg-muted/30 p-3" aria-live="polite">
     {run.members.map(m => {
       const alias = address(m, run.id);
-      const joined = room?.agents.some(a => a.name === alias) || tasks.some(t => t.created_by === alias || t.owner === alias && t.status === "done");
+      const agent = room?.agents.find(a => a.name === alias);
+      const joined = !!agent || tasks.some(t => t.owner === alias && t.status === "done");
       return <div key={alias} className="flex items-center gap-2 text-sm">
         {joined ? <Check className="size-4 text-success" /> : <span className="mx-0.5 size-3 rounded-full border" />}
-        <strong>{display(alias, m.name)}</strong><span className="text-muted-foreground">{joined ? "joined" : run.opened.includes(m.alias) ? "waiting to join" : "waiting to open"}</span>
+        <AgentMark tech={m.tool}/><strong>{display(alias, m.name)}</strong><span className="text-muted-foreground">{agent?.listening ? "listening now" : joined ? "joined" : run.opened.includes(m.alias) ? "terminal opened · waiting to join" : "waiting to open"}</span>
       </div>;
     })}
     {tasks.map(t => <div key={t.id} className="border-t pt-2 text-sm"><span className="font-medium">{display(t.owner)}</span> · {t.status} · {friendlyAgentText(t.title, display)}
@@ -124,11 +127,12 @@ function Receipt({ run }: { run: Run }) {
   </div>;
 }
 
-export function ProjectCrew() {
-  const [run, setRun] = useState<Run | null>(restore);
+export function ProjectCrew({ room }: { room?: string } = {}) {
+  const storage = room ? STORAGE + ":" + room : STORAGE;
+  const [run, setRun] = useState<Run | null>(() => restore(storage));
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"project" | "agents">("project");
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(() => room ? projectCheckout(room) || (room.startsWith("path:") ? room.slice(5) : "") : "");
   const [teamProject, setTeamProject] = useState("");
   const [goal, setGoal] = useState(DEFAULT_GOAL);
   const [members, setMembers] = useState<ProjectMember[]>(() => [defaultMember("claude-code", []), defaultMember("codex", [])]);
@@ -144,11 +148,20 @@ export function ProjectCrew() {
 
   function save(next: Run | null) {
     setRun(next);
-    try { if (next) sessionStorage.setItem(STORAGE, JSON.stringify(next)); else sessionStorage.removeItem(STORAGE); } catch { /* Storage is optional. */ }
+    try { if (next) sessionStorage.setItem(storage, JSON.stringify(next)); else sessionStorage.removeItem(storage); } catch { /* Storage is optional. */ }
   }
   useEffect(() => {
     if (open && !run) recentFolders().then(setFolders).catch(() => {});
   }, [open, run]);
+
+  useEffect(() => {
+    if (!open || run || !room) return;
+    let active = true;
+    crewProjectFolder(room).then(({folder}) => {
+      if (active && folder) setProject(current => current || folder);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [open, room, run]);
 
   async function browse() {
     if (lock.current) return;
@@ -166,7 +179,7 @@ export function ProjectCrew() {
     const path = project.trim();
     if (path !== teamProject) {
       const team = savedTeam(path);
-      setMembers(team?.members ?? [defaultMember("claude-code", []), defaultMember("codex", [])]);
+      setMembers(team?.members ?? (room ? [defaultMember("claude-code", [])] : [defaultMember("claude-code", []), defaultMember("codex", [])]));
       setLead(team?.lead ?? "claude");
       setTeamProject(path);
     }
@@ -194,6 +207,7 @@ export function ProjectCrew() {
     const receipts = results.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
     if (receipts.length !== roster.length) throw new Error("Resolve the setup issues above or remove the unavailable agents, then check again.");
     const first = receipts[0];
+    if (room && first.room !== room) throw new Error("Choose a local checkout of this project. The selected folder belongs to a different project.");
     if (!first.room || receipts.some((r, i) => r.room !== first.room || r.project !== first.project || r.agent !== address(roster[i], id)))
       throw new Error("The agents resolved different projects or addresses. Check the folder and try again.");
     return { id, project:first.project, room:first.room, lead, members:roster, goal:goal.trim(), opened:[] as string[] };
@@ -214,6 +228,7 @@ export function ProjectCrew() {
       if (!next) {
         next = await prepareTeam();
         remember(next, project.trim());
+        rememberCheckout(next.room, next.project);
         save(next);
       }
       const leader = next.members.find(m => m.alias === next!.lead)!;
@@ -233,7 +248,7 @@ export function ProjectCrew() {
   const ready = run && run.opened.length === run.members.length;
   const disabled = !!busy || gitBusy;
   return <Dialog open={open} onOpenChange={v => { if (!lock.current && !gitBusy) setOpen(v); }}>
-    <DialogTrigger asChild><Button className="desk-primary"><Users />{run ? "My project crew" : "Connect a project"}</Button></DialogTrigger>
+    <DialogTrigger asChild><Button className={room ? undefined : "desk-primary"} variant={room ? "outline" : "default"} size={room ? "sm" : "default"}><Users />{run ? "My project crew" : room ? "Connect agents" : "Connect a project"}</Button></DialogTrigger>
     <DialogContent className="max-h-[88dvh] max-w-xl overflow-y-auto">
       <DialogHeader><DialogTitle>{run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
         <DialogDescription>{run ? "Follow the conversation here. Sign-in and tool approval prompts appear in each agent’s terminal."
@@ -242,8 +257,8 @@ export function ProjectCrew() {
       {run ? <>
         <p className="flex items-center gap-2 text-sm"><FolderGit2 className="size-4 shrink-0" /><span className="break-all">{run.project}</span></p>
         <Receipt key={run.id} run={run} />
-        {ready && <div className="flex flex-wrap gap-2"><Button asChild><a href={roomLink}><Radio />Open project workspace</a></Button>
-          <Button asChild variant="outline"><a href={roomLink + "?voice=" + encodeURIComponent(run.lead + "-" + run.id)}><Headphones />Talk to {display(run.lead + "-" + run.id, run.members.find(m => m.alias === run.lead)?.name)}</a></Button></div>}
+        {ready && <div className="flex flex-wrap gap-2"><Button asChild><a href={roomLink} onClick={() => setOpen(false)}><Radio />Open project workspace</a></Button>
+          <Button asChild variant="outline"><a onClick={() => setOpen(false)} href={roomLink + "?voice=" + encodeURIComponent(run.lead + "-" + run.id)}><Headphones />Talk to {display(run.lead + "-" + run.id, run.members.find(m => m.alias === run.lead)?.name)}</a></Button></div>}
       </> : step === "project" ? <>
         <GitProjectPicker onSelect={setProject} onBusyChange={setGitBusy} disabled={!!busy} />
         <div className="desk-field"><label htmlFor="crew-folder-path">Project folder</label>
@@ -257,7 +272,7 @@ export function ProjectCrew() {
         <button type="button" disabled={disabled} onClick={() => setStep("project")} className="flex items-center gap-2 break-all text-left text-xs text-muted-foreground"><ArrowLeft className="size-4 shrink-0" />{project}</button>
         <fieldset disabled={disabled} className="space-y-2"><legend className="mb-2 text-sm font-medium">Agents</legend>
           {members.map((m, i) => <div key={m.alias} className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/25 p-2.5">
-            <label className="desk-field min-w-28 flex-1"><span className="text-xs">Agent</span><NativeSelect aria-label={"Agent " + (i+1) + " CLI"} value={m.tool} onChange={e => {
+            <label className="desk-field min-w-28 flex-1"><span className="text-xs"><AgentMark tech={m.tool}/> Agent</span><NativeSelect aria-label={"Agent " + (i+1) + " CLI"} value={m.tool} onChange={e => {
               const tool = e.target.value as CrewTool;
               const next = defaultMember(tool, members.filter(other => other !== m));
               const keepName = m.name !== LABEL[m.tool] && !new RegExp("^" + LABEL[m.tool] + " [0-9]+$").test(m.name);
@@ -286,7 +301,7 @@ export function ProjectCrew() {
         {busy || (run ? "Continue opening agents" : "Start project")}<ArrowRight /></Button>}
       {run && !busy && <button className="justify-self-start text-xs text-muted-foreground underline" onClick={() => {
         setProject(run.project); setMembers(savedTeam(run.project)?.members ?? run.members); setLead(run.lead); setStep("project"); save(null); setError("");
-      }}>Connect another project</button>}
+      }}>{room ? "Connect more agents" : "Connect another project"}</button>}
     </DialogContent>
   </Dialog>;
 }
