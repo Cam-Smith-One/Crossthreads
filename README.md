@@ -44,6 +44,8 @@ Everything runs on your machines. There's no account, no telemetry and no hosted
 
 ## Review a change across agents
 
+On **Home**, open **Software factory update** next to **Setup guide** below the Agent desk buttons.
+
 Expand a project in the sidebar to open its task workspaces. In a project room, **New workspace** creates an unassigned task. Open **Review handoff**, create a working copy, select an agent and send the assignment. Parallel tasks each receive their own branch and checkout.
 
 The review panel shows the task result, starting and current commits, changed files, and a bounded patch. If GitHub has a PR for that branch, it shows checks and review comments with the remote head SHA. Choose a comment or attach a diff excerpt, select a named agent, and open the composer. You can inspect the context before sending a typed or spoken message.
