@@ -40,6 +40,20 @@ class FactoryToolsTest(unittest.TestCase):
                     call(self.state,"publish","publish_reviewed_draft",{})
                 self.s = original
 
+    def test_resumed_lead_inventory_is_stable_but_early_publication_is_denied(self):
+        tool = "publish_reviewed_draft"
+        lead = MODULE["inventory"]("plan")
+        self.assertIn(tool, [entry["name"] for entry in lead])
+        self.assertEqual(lead, MODULE["inventory"]("collect"))
+        self.assertEqual(lead, MODULE["inventory"]("publish"))
+        self.s.update(publish=True, publisher=["unused"])
+        self.save()
+        for phase in ("plan", "collect", "review", "worker"):
+            with self.subTest(phase=phase), patch.object(subprocess, "run") as helper:
+                with self.assertRaisesRegex(FactoryError, "unavailable in this phase"):
+                    call(self.state, phase, tool, {})
+                helper.assert_not_called()
+
     def test_receipt_must_match_review_and_commit(self):
         self.s.update(publish=True, publisher=["unused"])
         self.save()

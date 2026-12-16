@@ -64,7 +64,7 @@ def client(path, phase, prompt, cwd):
     state = load(path)
     command = [sys.executable, "-I", "-B", str(TOOLS), str(path), phase]
     wire = {k:v for k,v in os.environ.items() if k in ("CROSSTHREADS_ADDR","CROSSTHREADS_LOCAL_KEY_FILE")}
-    names = [spec["name"] for spec in module["TOOLS"][phase]]
+    names = [spec["name"] for spec in module["inventory"](phase)]
     if phase == "worker":
         cmd = ["codex","exec","--ignore-user-config","--ignore-rules","--ephemeral",
                "--skip-git-repo-check","-s","workspace-write","-C",str(cwd)]
@@ -80,11 +80,18 @@ def client(path, phase, prompt, cwd):
             cmd.extend(["-c",key + "=" + json.dumps(value)])
         cmd += [prompt]
     else:
+        server = "factory_lead" if phase in module["LEAD_PHASES"] else "factory_reviewer"
         cfg = path.parent / (phase + ".json")
-        save(cfg,{"mcpServers":{"factory":{"command":command[0],"args":command[1:],"env":wire}}})
+        save(cfg, {"mcpServers": {server: {
+            "command": command[0], "args": command[1:], "env": wire, "alwaysLoad": True,
+        }}})
+
         cmd = ["claude","-p","--permission-mode","dontAsk","--disable-slash-commands",
                "--setting-sources","user","--strict-mcp-config","--settings",'{"disableAllHooks":true}',
-               "--tools","","--mcp-config",str(cfg),"--allowedTools",",".join("mcp__factory__"+n for n in names)]
+               "--system-prompt-snapshot","off","--tools","","--mcp-config",str(cfg),
+               "--allowedTools",",".join("mcp__"+server+"__"+n for n in names)]
+        if phase == "publish":
+            cmd += ["--verbose", "--output-format", "stream-json"]
         if phase == "plan":
             cmd += ["--session-id",state["session"]]
         elif phase in ("collect","publish"):
@@ -93,12 +100,41 @@ def client(path, phase, prompt, cwd):
             cmd += ["--no-session-persistence"]
         cmd += ["--",prompt]
     try:
-        result = subprocess.run(cmd,cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,timeout=2100 if phase=="publish" else 900)
+        env = {**os.environ, "ENABLE_TOOL_SEARCH": "false"} if phase != "worker" else None
+        with tempfile.TemporaryFile() as events:
+            result = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL,
+                                    stdout=events if phase == "publish" else subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, env=env,
+                                    timeout=2100 if phase == "publish" else 900)
+            if phase == "publish":
+                record_publication_call(path, events)
     except subprocess.TimeoutExpired:
         raise FactoryError(f"The {phase} session timed out. Its task and checkout are preserved.") from None
     require(result.returncode == 0,
             f"The {phase} session exited. Check the local agent’s sign-in and usage limits, then retry this run.")
+
+
+def record_publication_call(path, events):
+    # Keep a small audit receipt without storing raw model output or tool arguments.
+    expected = "mcp__factory_lead__publish_reviewed_draft"
+    events.seek(0)
+    seen = called = False
+    session = None
+    for line in events:
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            session = event.get("session_id")
+            seen = expected in event.get("tools", [])
+        elif event.get("type") == "assistant":
+            called |= any(b.get("type") == "tool_use" and b.get("name") == expected
+                          for b in event.get("message", {}).get("content", []) if isinstance(b, dict))
+    state = load(path)
+    state["publish_session_receipt"] = {"session": session, "tool": expected,
+                                        "advertised": seen, "called": called}
+    save(path, state)
 
 
 def evidence(s, create=False):
@@ -195,7 +231,7 @@ def run(opts, path):
                         "--repo",opts.repo,"--base",opts.base,"--title",s["title"],"--body-file",str(body)]
         save(path,s)
         progress(s,"publishing","Running publication checks for the approved commit and opening the authorized draft.")
-        client(path,"publish","The human explicitly requested a draft. Call publish_reviewed_draft once, which runs the mandatory checks and publishes only the approved revision. Report the returned URL.",project)
+        client(path,"publish","The human explicitly requested a draft. Call the currently loaded MCP tool mcp__factory_lead__publish_reviewed_draft with {} now. This is the publication phase of the same approved task. The tool runs mandatory checks and publishes only the approved revision. Report its returned URL.",project)
         s=load(path);require(s.get("url"),s.get("publication_error") or "Draft publication did not complete. Check the project's test and GitHub configuration.")
     s["finished"]=True;save(path,s)
     message = "Completed the independent review of " + s["head"][:12] + "."

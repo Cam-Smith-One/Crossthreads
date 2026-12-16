@@ -92,6 +92,17 @@ TOOLS = {
 }
 
 
+LEAD_PHASES = ("plan", "collect", "publish")
+
+
+def inventory(phase):
+    # Claude caches an MCP tool list across resumed turns. The lead sees the same
+    # schemas from the outset; call_tool still enforces the actual phase.
+    if phase in LEAD_PHASES:
+        return [tool for stage in LEAD_PHASES for tool in TOOLS[stage]]
+    return TOOLS[phase]
+
+
 def call_tool(path, phase, name, args):
     s = json.loads(path.read_text())
     room = s["room"]
@@ -147,6 +158,8 @@ def call_tool(path, phase, name, args):
             return s["url"]
         if not (s["publish"] and s.get("acknowledged") and s.get("verdict") == "approved"):
             raise FactoryError("Publication requires explicit authorization, lead collection and pinned approval.")
+        s["publication_attempts"] = s.get("publication_attempts", 0) + 1
+        save(path, s)
         proc = subprocess.run(s["publisher"], capture_output=True, text=True, timeout=1800)
         if proc.returncode:
             # Native git/gh errors can include private remote URLs. Show a bounded category in the room.
@@ -184,7 +197,7 @@ def serve(path, phase):
             result = {"protocolVersion": req["params"]["protocolVersion"], "capabilities": {"tools": {}},
                       "serverInfo": {"name": "crossthreads_factory", "version": "1"}}
         elif method == "tools/list":
-            result = {"tools": TOOLS[phase]}
+            result = {"tools": inventory(phase)}
         elif method == "tools/call":
             try:
                 value = call_tool(path, phase, req["params"]["name"], req["params"].get("arguments", {}))
