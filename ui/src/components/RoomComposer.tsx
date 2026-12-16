@@ -119,7 +119,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     const limit = to.startsWith("provider/") ? 16 * 1024 : 32 * 1024;
     if (new TextEncoder().encode(text).length > limit) throw new Error("The message and attachment exceed this recipient’s size limit. Shorten the message or attach a smaller excerpt.");
     if (to.startsWith("grok-bot/")) {
-      if (!bot?.ready || bot.author !== to) throw new Error("Choose the configured Grok Bot in this room.");
+      if (!bot?.ready || bot.author !== to) throw new Error("Choose the configured Grok Bot in this project.");
       if (Array.from(text).length > 8000) throw new Error("Shorten the bot task to 8,000 characters including its attachment.");
       const payload = JSON.stringify([room.room, to, text, context?.taskId]);
       if (pendingTurn.current.payload !== payload) pendingTurn.current = {payload, id:crypto.randomUUID()};
@@ -304,7 +304,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
           <p className="text-sm font-semibold">{inCall ? "Speaking with " + label(target) : "Talk to an agent"}</p>
           <p className="text-xs text-muted-foreground">{inCall
             ? recording ? "Microphone on" : busyTarget ? "Waiting for the agent to listen again" : "Ready for your turn"
-            : voiceSupported ? available.length + " available in this room" : "Voice input is unavailable in this browser. Type a message below."}</p>
+            : voiceSupported ? available.length + " available in this project" : "Voice input is unavailable in this browser. Type a message below."}</p>
         </div>
         {voiceSupported && (people.length > 0 || voiceTarget) && <NativeSelect aria-label={inCall ? "Hand conversation to agent" : "Choose voice agent"}
           value={voiceTarget} disabled={recording || sending} className="h-8 w-auto max-w-full"
@@ -333,14 +333,14 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
           ? "Replies from " + label(target) + " play aloud. Say “switch to” followed by an agent’s name to hand over."
           : busyTarget ? "Waiting for " + label(voiceTarget) + " to listen. You can choose another listening agent."
           : !available.length ? "Open an agent in this project and ask it to run /crossthreads listen."
-          : "Browser speech recognition may process audio online. Your transcript goes to the room."}</span>
+          : "Browser speech recognition may process audio online. Your transcript goes to the project conversation."}</span>
       </div>}
     </section>
     {target.startsWith("grok-bot/") && <p className="text-xs text-muted-foreground">Sending creates a task and shares its text and included context with the bot’s relay.</p>}
     {!inCall && <div className="flex flex-wrap items-center gap-2">
       <NativeSelect aria-label="Address next message to" value={target} disabled={sending || recording}
         className="h-8 w-auto max-w-full" onChange={e => changeRoute([...route, e.target.value])}>
-        {!context?.review && <option value="">Everyone in the room</option>}
+        {!context?.review && <option value="">Everyone in the project</option>}
         {target && !people.some(agent => agent.name === target) && <option value={target}>{label(target)} · away</option>}
         {people.map(agent => <option key={agent.name} value={agent.name}>{agent.label} · {agent.status}</option>)}
       </NativeSelect>
@@ -354,7 +354,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     </div>}
     <div className="flex items-end gap-2">
       <Textarea ref={input} value={draft} disabled={sending} onChange={e => setDraft(e.target.value)} rows={1}
-        placeholder={target ? "Message " + label(target) + " in this room…" : "Message everyone…"} aria-label="Message"
+        placeholder={target ? "Message " + label(target) + " in this project…" : "Message everyone…"} aria-label="Message"
         className="min-h-9 flex-1 resize-y" onKeyDown={e => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
         }} />

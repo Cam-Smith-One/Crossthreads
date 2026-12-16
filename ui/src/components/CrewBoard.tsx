@@ -133,7 +133,7 @@ export function CrewBoard({
             {label(t.created_by)} wants to start {TOOL_NAME[t.launch_tool ?? ""] ?? t.launch_tool} on this computer
           </div>
           <p className="text-xs text-muted-foreground">
-            For “{t.title}” in <span className="font-mono">{room}</span>. It opens in a terminal, joins this room and
+            For “{t.title}” in <span className="font-mono">{room}</span>. It opens in a terminal, joins this project and
             takes the task. Nothing starts unless you allow it.
           </p>
           <div className="flex gap-2">

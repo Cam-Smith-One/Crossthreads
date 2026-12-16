@@ -79,7 +79,7 @@ export function ModelParticipant({ room, onSaved }: { room?: string; onSaved?: (
         setOpen(false); setMessage(""); request.current = { payload: "", id: "" };
         window.location.hash = "/rooms/" + encodeURIComponent(reply.room) + "?voice=" + encodeURIComponent(reply.author);
       } else if (room) {
-        await postToRoom(room, `I added ${picked.model} via ${PROVIDERS[picked.id]}. You can assign a question to ${picked.author} using crossthreads_handoff. Include the relevant context in the brief. I can send the assignment to the model from this room.`);
+        await postToRoom(room, `I added ${picked.model} via ${PROVIDERS[picked.id]}. You can assign a question to ${picked.author} using crossthreads_handoff. Include the relevant context in the brief. I can send the assignment to the model from this project.`);
         onSaved?.(result.providers, picked);
         setOpen(false);
       } else { setSaved(true); }
@@ -107,16 +107,16 @@ export function ModelParticipant({ room, onSaved }: { room?: string; onSaved?: (
         <Input type="password" autoComplete="off" value={key} disabled={!!busy} onChange={e => setKey(e.target.value)} placeholder={profile?.has_key ? "Credential already configured" : "Stored by the local daemon"} />
       </label>
       {!room && <div className="grid gap-3 border-t pt-3">
-        <label className="desk-field">Room name or project path<Input value={destination} onChange={e => setDestination(e.target.value)} disabled={!!busy} placeholder="e.g. release-review" /></label>
+        <label className="desk-field">Project name or checkout path<Input value={destination} onChange={e => setDestination(e.target.value)} disabled={!!busy} placeholder="e.g. release-review" /></label>
         <label className="desk-field">First message<Textarea value={message} onChange={e => setMessage(e.target.value)} disabled={!!busy} rows={2} /></label>
       </div>}
-      <p className="text-xs text-muted-foreground">The model receives messages addressed to it and tasks you choose to send. Include the relevant project context in your message. Adding it to a room shares its assignment address with the crew.</p>
+      <p className="text-xs text-muted-foreground">The model receives messages addressed to it and tasks you choose to send. Include the relevant project context in your message. Adding it to a project shares its assignment address with the crew.</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {(saved || busy) && <p role="status" className="text-sm">{busy || "Model settings saved."}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant={room ? "default" : "outline"} disabled={!!busy || !model.trim()} onClick={() => save(false)}>{room ? "Use in this room" : "Save model"}</Button>
+        <Button type="button" variant={room ? "default" : "outline"} disabled={!!busy || !model.trim()} onClick={() => save(false)}>{room ? "Use in this project" : "Save model"}</Button>
         {profile?.model && <Button type="button" variant="ghost" disabled={!!busy} onClick={remove}>Remove saved model</Button>}
-        {!room && <Button type="button" disabled={!!busy || !model.trim() || !destination.trim() || !message.trim()} onClick={() => save(true)}>Send and open room</Button>}
+        {!room && <Button type="button" disabled={!!busy || !model.trim() || !destination.trim() || !message.trim()} onClick={() => save(true)}>Send and open project</Button>}
       </div>
     </DialogContent>
   </Dialog>;

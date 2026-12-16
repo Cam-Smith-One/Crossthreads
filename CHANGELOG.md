@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it reaches
 a tagged release.
 
+## Unreleased
+
+### Software factory
+
+- **Projects and named teams.** Connect a local checkout or clone a repository from your signed-in GitHub account. Choose your lead and teammates from Claude Code, Codex, Gemini CLI and Grok Build. Keep their native connectors and permissions. Address them by the same names in project conversations and voice sessions.
+- **Live handoffs.** Follow a task from the lead to its assignee and back. Give parallel tasks separate Git worktrees. Open the handoff review to inspect the branch, changes, pull request and checks, then discuss a specific diff or review comment with a teammate.
+- **Commit review.** Request a decision on an exact commit and record the reviewer’s answer against that revision. Editing or advancing the branch distinguishes the earlier decision from the current working copy.
+- **Model and bot participation.** Connect OpenRouter, Vercel AI Gateway, a local compatible model or a named Grok Bot. A project's opt-in relay forwards new tasks addressed to its bot and returns the answer by task ID. The desktop daemon recovers pending work across restarts.
+- **Project Desk.** Light and dark themes, an expandable project sidebar, scoped drafts and optional calls for blocked work or failing checks. From the source checkout, launch [Open Project Desk](scripts/Open%20Project%20Desk.command).
+
 ## [0.27.0] - 2026-11-18
 
 ### Added
