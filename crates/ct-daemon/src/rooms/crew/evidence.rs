@@ -67,7 +67,7 @@ fn git_path(dir: &Path, query: &str) -> Result<PathBuf> {
 
 // A fresh browser may know only the repository ID. Recover the owning checkout
 // from Git's local worktree registrations, including linked project checkouts.
-fn registered_project(task: &ct_store::RoomTask, device: &str) -> Option<PathBuf> {
+pub(crate) fn registered_project(task: &ct_store::RoomTask, device: &str) -> Option<PathBuf> {
     if task.worktree_device != device {
         return None;
     }
@@ -146,6 +146,17 @@ impl Daemon {
             room_id(root_s) == room,
             "The checkout belongs to another room."
         );
+        // A project can have several published checkout branches. Use the
+        // checkout that owns this task within the same Git registration.
+        let root = registered_project(&evidence.task, &self.device_name())
+            .filter(|owner| {
+                owner != &root
+                    && git_path(owner, "--git-common-dir").is_ok_and(|common| {
+                        git_path(&root, "--git-common-dir").is_ok_and(|selected| selected == common)
+                    })
+            })
+            .unwrap_or(root);
+        let root_s = root.to_str().context("Checkout path must be UTF-8.")?;
         evidence.project = Some(root_s.into());
         let path = worktree_dir(&root, id).context("Worktree folder unavailable.")?;
         if create && !path.join(".git").exists() {

@@ -43,6 +43,19 @@ pub struct CrewSessionRequest {
     pub lead_alias: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FactoryRequest {
+    pub expected_head: Option<String>,
+    pub expected_base: Option<String>,
+    pub room: String,
+    pub project: String,
+    pub brief: String,
+    pub lead: String,
+    pub worker: String,
+    pub reviewer: String,
+    pub request_id: String,
+}
+
 /// A request from a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -724,6 +737,11 @@ pub enum Request {
     },
     /// Check or open one member of an interactive local crew.
     CrewSession(CrewSessionRequest),
+    StartFactoryRun(FactoryRequest),
+    FactoryCheckouts {
+        room: String,
+        project: String,
+    },
     /// Open a terminal on this computer running `tool` (`claude-code` or
     /// `codex`) to continue a thread: resuming its latest session when that
     /// was here in the same tool (unless `fresh`), else a new session briefed
@@ -928,6 +946,12 @@ pub enum Response {
         room: String,
         agent: String,
         message: String,
+    },
+    FactoryCheckouts {
+        checkouts: Vec<crate::factory::FactoryCheckout>,
+    },
+    FactoryRun {
+        id: String,
     },
     WorkspaceTask {
         task: ct_store::RoomTask,

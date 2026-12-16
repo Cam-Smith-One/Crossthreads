@@ -1282,3 +1282,23 @@ export const pollGrokBot = (room: string, id: string) => grokRpc<GrokBotJob>({op
 
 export const grokBotRoom = (room: string, enabled?: boolean) =>
   grokRpc<{room: string; enabled: boolean; author: string}>({op: "grok_bot_room", room, enabled});
+
+export interface FactoryCheckout {path:string; branch:string; base:string; head:string}
+export const factoryCheckouts = (room:string,project:string) =>
+  rpc<{checkouts:FactoryCheckout[]}>({op:"factory_checkouts",room,project});
+
+export interface FactoryBrief {
+  expected_base?: string;
+  expected_head?: string;
+  room: string;
+  project: string;
+  brief: string;
+  lead: string;
+  worker: string;
+  reviewer: string;
+  request_id: string;
+}
+
+export function startFactoryRun(request: FactoryBrief) {
+  return rpc<{id: string}>({op: "start_factory_run", ...request});
+}

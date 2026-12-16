@@ -1,11 +1,13 @@
 // Project conversations, scoped task workspaces and their live participants.
 
 import * as React from "react";
-import { ArrowDown, AudioLines, ChevronDown, FolderGit2, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, Users } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, FolderGit2, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, Users, X } from "lucide-react";
 import { getRoomMessages, getRooms, type RoomMessage, type RoomView } from "@/api";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { ProjectMessage, initials, identityTone } from "@/components/ProjectMessage";
 import "./project-chat.css";
+import { ProjectThreads } from "@/components/ProjectThreads";
+import { TaskReview } from "@/components/TaskReview";
 import { Button } from "@/components/ui/button";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { referencesTask, reviewAttachment, taskRoomLink } from "@/lib/reviewConversation";
@@ -65,6 +67,14 @@ export function RoomsPage({
   const [linkedVoice, setLinkedVoice] = React.useState<ReturnType<typeof parseRoomLink>>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [details, setDetails] = React.useState(false);
+  const [panel, setPanel] = React.useState<"tasks" | "changes" | "team">("tasks");
+  const [wide, setWide] = React.useState(() => window.matchMedia("(min-width: 1080px)").matches);
+  React.useEffect(() => {
+    const layout = window.matchMedia("(min-width: 1080px)");
+    const update = () => setWide(layout.matches);
+    layout.addEventListener("change", update);
+    return () => layout.removeEventListener("change", update);
+  }, []);
   const [atLatest, setAtLatest] = React.useState(true);
   const [roomsError, setRoomsError] = React.useState(false);
   const [messagesError, setMessagesError] = React.useState(false);
@@ -111,7 +121,7 @@ export function RoomsPage({
         setSelected(link.room);
         stick.current = true;
         setAtLatest(true);
-        setDetails(false);
+        if (!window.matchMedia("(min-width: 1080px)").matches) setDetails(false);
       }
     }
     followRoomLink();
@@ -208,6 +218,31 @@ export function RoomsPage({
   const nextStep = relevant && ({todo:participantName ? "Waiting for " + participantName + " to start" : "Choose someone to take this task", doing:participantName ? participantName + " is working on it" : "Work in progress", blocked:participantName ? participantName + " needs help" : "This task needs help", done:participantName ? participantName + " returned the result" : "Result returned", cancelled:"Choose another task"})[relevant.status];
   const changed = () => refresh().catch(() => setRoomsError(true));
 
+  function inspect(tab: typeof panel) { setPanel(tab); setDetails(true); }
+  const evidenceTask = task || relevant;
+  const inspector = current && <>
+    <nav className="project-inspector-tabs" aria-label="Inspector view">
+      {(["tasks", ...(canManageCrew && evidenceTask ? ["changes" as const] : []), "team"] as const).map(tab =>
+        <button key={tab} aria-pressed={panel === tab} onClick={()=>setPanel(tab)}>{tab === "tasks" ? "Tasks" : tab === "changes" ? "Changes" : "Team"}</button>)}
+    </nav>
+    {panel === "changes" && evidenceTask && canManageCrew ?
+      <div className="project-inspector-body"><h2>{evidenceTask.title}</h2><TaskReview key={evidenceTask.id} room={current.room}
+        task={evidenceTask} agents={activeAgents.map(a=>a.name)} onChanged={changed} onDiscuss={()=>setDetails(false)}/></div> :
+      panel === "team" ? <div className="project-inspector-body">          <div><h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><Users size={15}/>Participants</h3>
+            <ul className="space-y-1.5">{activeAgents.map(a=><li className="flex items-center gap-2 text-sm" key={a.name}>
+              <span className="project-avatar" data-tone={identityTone(a.name)}>{initials(label(a.name))}</span><strong>{label(a.name)}</strong><span className="text-xs text-muted-foreground">{a.listening ? "Listening" : "Last seen "+since(a.seen)}</span>
+            </li>)}</ul></div>
+          {canManageCrew && <div><GrokBot room={current.room} tasks={tasks} selectedTask={taskId} onChanged={changed}/></div>}
+          <details className="rounded-md border p-3 text-sm"><summary>Project metadata</summary><div className="mt-2 space-y-2 break-words text-xs text-muted-foreground">
+            <code>{current.room}</code><p>{current.turns}{current.max_turns ? " / "+current.max_turns : ""} conversation turns{current.closed && " · Exchange closed"}</p>
+            {current.claims.map(c=><p key={c.path}>{c.path} · {label(c.holder)} until {clock(c.expires)}</p>)}
+          </div></details>
+</div> :
+      <div className="project-inspector-body">          <CrewBoard key={current.room} room={current.room} tasks={tasks} asksHere={canManageCrew ? current.asks_here : []}
+            agents={activeAgents.map(a=>a.name)}  canInspect={canManageCrew} canEdit={canManageCrew} onChanged={changed} onError={onError}/>
+</div>}
+  </>;
+
   return <section className="project-thread" aria-label="Projects">
     <header className="project-thread-bar">
       <div className="project-location"><FolderGit2 size={16}/><span>Projects</span>
@@ -219,7 +254,7 @@ export function RoomsPage({
       </div>
       <div className="project-utilities">
         {canPost && <details className="project-call-settings"><summary aria-label="Call settings"><AudioLines size={15}/><span>Calls</span></summary><div>{incoming}</div></details>}
-        {current && <Button size="sm" variant="ghost" onClick={()=>setDetails(true)}><PanelRightOpen/>Project details</Button>}
+        {current && <Button size="sm" variant="ghost" aria-expanded={details} onClick={()=>setDetails(!details)}><PanelRightOpen/>Inspector</Button>}
       </div>
     </header>
     {roomsError && <p role="status" className="project-alert">Project updates paused. Reconnecting…</p>}
@@ -229,10 +264,12 @@ export function RoomsPage({
         <Button asChild variant="outline"><a href="#/threads">Go to Agent desk</a></Button>
         <details><summary>Using an existing agent terminal?</summary><p>Open the project and ask your agent to run <code>/crossthreads listen</code>. To wake the agent when work arrives, install its hooks.</p><CommandLine cmd="crossthreads hooks install"/></details>
       </div> : <>
+        <ProjectThreads key={current.room} room={current.room} tasks={tasks} selected={taskId} browse={()=>inspect("tasks")}/>
+        <div className="project-workbench"><div className="project-chat-column">
         <header className="project-thread-heading">
           <div className="project-title"><h1>{task ? task.title : current.label}</h1>
             {taskId && <a href={"#/rooms/"+encodeURIComponent(current.room)}>Full conversation</a>}</div>
-          <button className="project-participants" onClick={()=>setDetails(true)} aria-label="View project participants">
+          <button className="project-participants" onClick={()=>inspect("team")} aria-label="View project participants">
             <span className="project-avatar-stack" aria-hidden="true">{activeAgents.slice(0,3).map(a=><span key={a.name} className="project-avatar" data-tone={identityTone(a.name)}>{initials(label(a.name))}</span>)}</span>
             <span>{activeAgents.length ? activeAgents.slice(0,3).map(a=>label(a.name)).join(", ") + (activeAgents.length>3 ? " +"+(activeAgents.length-3) : "") : "No agents have joined"}</span>
             {listening.length > 0 && <span className="project-live">{listening.length} listening</span>}
@@ -241,7 +278,7 @@ export function RoomsPage({
         {(relevant || pending > 0) && <div className="project-now">
           <ListTodo size={17}/><div><span>{pending ? "Approval needed" : relevant?.status === "done" ? "Latest result" : "Current task"}</span><strong>{pending ? "An agent is waiting for permission to start" : relevant?.title}</strong>
           {nextStep && !pending && <small>{nextStep}</small>}</div>
-          {pending || taskId ? <Button size="sm" variant="outline" onClick={()=>setDetails(true)}>{pending ? "Review request" : "Task details"}</Button> :
+          {pending || taskId ? <Button size="sm" variant="outline" onClick={()=>inspect(pending ? "tasks" : "changes")}>{pending ? "Review request" : "Task details"}</Button> :
             relevant && <a href={taskRoomLink(current.room,relevant.id)}>Open task</a>}
         </div>}
         <section aria-label="Project conversation" className="project-chat-body">
@@ -274,19 +311,13 @@ export function RoomsPage({
                     Read-only on this phone. To step in from here, allow it in Devices → Phones on your computer.
                   </p>
                 )}
-        <Sheet open={details} onOpenChange={setDetails}><SheetContent className="gap-4 overflow-y-auto p-5 sm:max-w-lg">
-          <div className="pr-7"><SheetTitle>Project details</SheetTitle><SheetDescription>{current.label}</SheetDescription></div>
-          <div><h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><Users size={15}/>Participants</h3>
-            <ul className="space-y-1.5">{activeAgents.map(a=><li className="flex items-center gap-2 text-sm" key={a.name}>
-              <span className="project-avatar" data-tone={identityTone(a.name)}>{initials(label(a.name))}</span><strong>{label(a.name)}</strong><span className="text-xs text-muted-foreground">{a.listening ? "Listening" : "Last seen "+since(a.seen)}</span>
-            </li>)}</ul></div>
-          <CrewBoard key={current.room} room={current.room} tasks={tasks} asksHere={canManageCrew ? current.asks_here : []}
-            agents={activeAgents.map(a=>a.name)} selectedTaskId={taskId || undefined} canInspect={canManageCrew} canEdit={canManageCrew} onChanged={changed} onError={onError}/>
-          {canManageCrew && <div><GrokBot room={current.room} tasks={tasks} selectedTask={taskId} onChanged={changed}/></div>}
-          <details className="rounded-md border p-3 text-sm"><summary>Project metadata</summary><div className="mt-2 space-y-2 break-words text-xs text-muted-foreground">
-            <code>{current.room}</code><p>{current.turns}{current.max_turns ? " / "+current.max_turns : ""} conversation turns{current.closed && " · Exchange closed"}</p>
-            {current.claims.map(c=><p key={c.path}>{c.path} · {label(c.holder)} until {clock(c.expires)}</p>)}
-          </div></details>
+          </div>
+          {details && wide && <aside className="project-side-inspector" aria-label="Project inspector">
+            <button className="inspector-close" onClick={()=>setDetails(false)} aria-label="Close inspector"><X size={16}/></button>{inspector}
+          </aside>}
+        </div>
+        <Sheet open={details && !wide} onOpenChange={setDetails}><SheetContent className="gap-4 overflow-y-auto p-5 sm:max-w-lg">
+          <SheetTitle>Project inspector</SheetTitle><SheetDescription>{current.label}</SheetDescription>{details && !wide && inspector}
         </SheetContent></Sheet>
       </>}
   </section>;

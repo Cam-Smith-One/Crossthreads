@@ -75,3 +75,48 @@
   .room-composer .room-composer-call span { display: none; }
   .room-composer-address { max-width: 47%; }
 }
+
+.room-composer .room-composer-box {border-radius:10px;overflow:visible;box-shadow:0 1px 3px hsl(var(--foreground)/.045);}
+.room-composer-input {min-height:42px;}
+.room-composer-bar {gap:3px;padding:3px 7px 6px;}
+.room-composer-bar .room-composer-address {border-radius:5px;background:transparent;color:hsl(var(--muted-foreground));padding:4px 5px;font-weight:550;max-width:32%;}
+.room-composer-bar .room-composer-address:hover {background:hsl(var(--muted));color:hsl(var(--foreground));}
+.room-composer .room-composer-send {width:29px;height:29px;border-radius:7px;}
+.room-composer-footer,.room-parked,.room-factory-roles,.room-live-transcript {display:flex;align-items:center;gap:8px;}
+.room-composer-footer {border-top:1px solid hsl(var(--border));padding:5px 9px;color:hsl(var(--muted-foreground));font-size:10px;min-width:0;}
+.room-composer-footer span {display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.room-composer-footer svg {width:11px;height:11px;flex:none;}
+.room-composer-footer span:last-child {margin-left:auto;}
+.room-parked,.room-factory-context {border:1px solid hsl(var(--border));border-radius:8px;background:hsl(var(--card));font-size:12px;}
+.room-parked {padding:5px 9px;color:hsl(var(--muted-foreground));}
+.room-parked span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
+.room-parked button {padding:4px;}
+.room-mention-menu {position:relative;max-height:9rem;overflow-y:auto;margin:5px;z-index:5;width:min(22rem,96%);background:hsl(var(--popover));border:1px solid hsl(var(--border));border-radius:8px;padding:4px;box-shadow:0 4px 16px #0002;}
+.room-mention-menu button {display:flex;align-items:center;gap:6px;width:100%;padding:5px 8px;font-size:13px;text-align:left;}
+.room-mention-menu [aria-selected=true] {background:hsl(var(--muted));border-radius:4px;}
+.room-mention-menu small {margin-left:auto;color:hsl(var(--muted-foreground));}
+.room-live-transcript {padding:0 10px 6px;font-size:12px;color:hsl(var(--muted-foreground));}
+.room-factory-context {padding:7px 10px;}
+.room-factory-roles {gap:4px;flex-wrap:wrap;}
+.room-factory-roles>svg {color:hsl(var(--muted-foreground));}
+.room-factory-roles button {padding:2px 4px;font-weight:600;}
+.room-factory-roles button small {margin-left:4px;font-weight:400;color:hsl(var(--muted-foreground));}
+.room-factory-roles .room-factory-config {margin-left:auto;text-decoration:underline;font-weight:400;}
+.room-factory-consent {display:flex;align-items:flex-start;gap:7px;margin-top:5px;}
+.room-factory-consent input {margin-top:2px;}
+.room-factory-consent small {display:block;color:hsl(var(--muted-foreground));font-size:11px;}
+.room-factory-settings {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block:7px;}
+.room-factory-settings label {font-size:11px;font-weight:500;}
+.room-factory-settings input {height:30px;margin-top:3px;}
+.room-factory-settings>div,.room-factory-settings>p {grid-column:1/-1;}
+.room-factory-settings>div {display:flex;align-items:flex-end;gap:5px;}
+.room-factory-settings>div label {flex:1;}
+.room-factory-settings>p {color:hsl(var(--muted-foreground));font-size:11px;}
+.room-factory-context [role=alert] {color:hsl(var(--destructive));}
+.room-factory-base {display:flex;align-items:center;gap:8px;font-size:11px;margin-top:3px;}
+.room-factory-base label {display:flex;align-items:center;gap:6px;min-width:0;color:hsl(var(--muted-foreground));}
+.room-factory-base select {min-width:0;max-width:22rem;color:hsl(var(--foreground));text-overflow:ellipsis;background:transparent;}
+.room-factory-base>button {text-decoration:underline;color:hsl(var(--muted-foreground));}
+
+.room-composer-address>span {white-space:nowrap;}
+@media(max-width:430px){.room-factory-roles {gap:1px;}.room-factory-roles button {padding-inline:2px;}.room-factory-roles button small {margin-left:2px;}.room-factory-base label {flex:1;} .room-factory-base select {flex:1;}}

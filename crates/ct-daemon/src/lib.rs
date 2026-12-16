@@ -17,6 +17,7 @@ use anyhow::{Context, Result};
 use ct_embed::Embedder;
 use ct_store::Store;
 
+mod factory;
 pub mod federation;
 pub mod fluency;
 mod git_projects;
@@ -834,6 +835,10 @@ impl Daemon {
             Request::ChooseProjectFolder => launch::choose_project_folder()
                 .map(|folder| Response::ProjectFolder { folder })
                 .unwrap_or_else(err),
+            Request::FactoryCheckouts { room, project } => {
+                self.factory_checkouts(&room, &project).unwrap_or_else(err)
+            }
+            Request::StartFactoryRun(request) => self.start_factory(request).unwrap_or_else(err),
             Request::CrewSession(request) => self.crew_session(&request).unwrap_or_else(err),
             Request::ThreadContinue {
                 id,

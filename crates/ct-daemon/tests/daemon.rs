@@ -3049,6 +3049,13 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
     };
     assert!(new_tree.worktree.is_some());
     assert_eq!(new_tree.head, new_tree.base);
+    let Response::TaskChanges(reopened) =
+        d.handle(inspect(false, new_tree.worktree.as_deref().unwrap()))
+    else {
+        panic!("expected evidence when another linked checkout is selected");
+    };
+    assert_eq!(reopened.worktree, new_tree.worktree);
+    assert_eq!(reopened.head, new_tree.head);
     let other = tmp.path().join("unrelated");
     std::fs::create_dir_all(&other).unwrap();
     git(&other, &["init", "-q"]);

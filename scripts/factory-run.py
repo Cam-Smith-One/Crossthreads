@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Run one explicit project brief with Claude Code, Codex and an independent Claude review."""
+import argparse
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import uuid
+
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE / "factory-tools.py"
+module = runpy.run_path(str(TOOLS))
+FactoryError, git, save, bridge = (module[k] for k in ("FactoryError","git","save","bridge"))
+
+
+def require(condition, message):
+    if not condition:
+        raise FactoryError(message)
+
+
+def rpc(op, **values):
+    addr = os.environ.get("CROSSTHREADS_ADDR", "127.0.0.1:47100")
+    host, port = addr.rsplit(":", 1)
+    require(ipaddress.ip_address(host.strip("[]")).is_loopback, "Factory runs require a loopback daemon.")
+    key = os.environ.get("CROSSTHREADS_LOCAL_KEY")
+    if not key:
+        key = Path(os.environ["CROSSTHREADS_LOCAL_KEY_FILE"]).read_text().strip()
+    with socket.create_connection((host.strip("[]"), int(port)), timeout=40) as conn, conn.makefile("rwb") as stream:
+        def send(data):
+            stream.write(json.dumps(data).encode() + b"\n")
+            stream.flush()
+            return json.loads(stream.readline())
+        require(send({"op":"hello","key":key}).get("ok"), "Local daemon authentication failed.")
+        answer = send({"op":op, **values})
+        if answer.get("type") == "error":
+            raise FactoryError(answer.get("message","Local daemon request failed."))
+        return answer
+
+
+def progress(state, phase, message, **details):
+    payload = {"phase":phase,"room":state.get("room"),"task":state.get("task"),"message":message,**details}
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+    if state.get("room"):
+        try:
+            bridge(state, "room_send", room=state["room"], me="factory-" + state["run"][:8], to="human",
+                   wait=False, text=(f"[{state['task']}] " if state.get("task") else "") + message)
+        except (FactoryError, OSError, subprocess.SubprocessError):
+            pass  # The stdout milestone remains available if a room disconnects.
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def client(path, phase, prompt, cwd):
+    state = load(path)
+    command = [sys.executable, "-I", "-B", str(TOOLS), str(path), phase]
+    wire = {k:v for k,v in os.environ.items() if k in ("CROSSTHREADS_ADDR","CROSSTHREADS_LOCAL_KEY_FILE")}
+    names = [spec["name"] for spec in module["TOOLS"][phase]]
+    if phase == "worker":
+        cmd = ["codex","exec","--ignore-user-config","--ignore-rules","--ephemeral",
+               "--skip-git-repo-check","-s","workspace-write","-C",str(cwd)]
+        config = {"approval_policy":"never",f'projects.{json.dumps(str(cwd))}.trust_level':"trusted",
+                  "mcp_servers.factory.command":command[0], "mcp_servers.factory.args":command[1:],
+                  "mcp_servers.factory.enabled_tools":names,
+                  "sandbox_workspace_write.network_access":False}
+        for key,value in wire.items():
+            config["mcp_servers.factory.env."+key]=value
+        for name in names:
+            config[f"mcp_servers.factory.tools.{name}.approval_mode"] = "approve"
+        for key, value in config.items():
+            cmd.extend(["-c",key + "=" + json.dumps(value)])
+        cmd += [prompt]
+    else:
+        cfg = path.parent / (phase + ".json")
+        save(cfg,{"mcpServers":{"factory":{"command":command[0],"args":command[1:],"env":wire}}})
+        cmd = ["claude","-p","--permission-mode","dontAsk","--disable-slash-commands",
+               "--setting-sources","user","--strict-mcp-config","--settings",'{"disableAllHooks":true}',
+               "--tools","","--mcp-config",str(cfg),"--allowedTools",",".join("mcp__factory__"+n for n in names)]
+        if phase == "plan":
+            cmd += ["--session-id",state["session"]]
+        elif phase in ("collect","publish"):
+            cmd += ["--resume",state["session"]]
+        else:
+            cmd += ["--no-session-persistence"]
+        cmd += ["--",prompt]
+    try:
+        result = subprocess.run(cmd,cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,timeout=2100 if phase=="publish" else 900)
+    except subprocess.TimeoutExpired:
+        raise FactoryError(f"The {phase} session timed out. Its task and checkout are preserved.") from None
+    require(result.returncode == 0,
+            f"The {phase} session exited. Check the local agent’s sign-in and usage limits, then retry this run.")
+
+
+def evidence(s, create=False):
+    return rpc("task_changes",room=s["room"],id=s["task"],project=s["project"],create=create,open=False)
+
+
+def aliases(opts):
+    names = [getattr(opts,k).strip().lower() for k in ("lead","worker","reviewer")]
+    require(all(1 <= len(n) <= 24 and all(c.isalnum() or c in "-_" for c in n) for n in names),
+            "Agent aliases allow 1–24 letters, digits, hyphens or underscores.")
+    require(len({n.casefold() for n in names}) == 3,"Choose three distinct agent aliases.")
+    return [n+"-"+opts.run_id[:8] for n in names]
+
+
+def run(opts, path):
+    project = Path(opts.project).resolve(strict=True)
+    require(Path(git(project,"rev-parse","--show-toplevel")).resolve()==project,"Select the root of a Git checkout.")
+    require(re.fullmatch(r"[0-9a-f]{8,32}",opts.run_id),"Use an 8–32 digit lowercase hexadecimal run ID.")
+    brief = Path(opts.request).read_text().strip()
+    require(1 <= len(brief) <= 8000,"The brief must contain 1–8000 characters.")
+    roles = aliases(opts)
+    for name in ["claude","codex"]:
+        require(shutil.which(name),f"Install and sign in to {name} locally.")
+    mcp = os.environ.get("CROSSTHREADS_MCP_BIN") or shutil.which("ct-mcp")
+    require(mcp and Path(mcp).is_file(),"Set CROSSTHREADS_MCP_BIN to the installed ct-mcp executable.")
+    require(not opts.publish_draft or (opts.repo and opts.base),"Choose a GitHub repository and base branch to publish.")
+    require(os.environ.get("CROSSTHREADS_LOCAL_KEY_FILE"),"Set the local daemon key file path.")
+    fingerprint = hashlib.sha256(json.dumps([str(project),brief,roles,opts.run_id,opts.repo,opts.base,opts.publish_draft]).encode()).hexdigest()
+    if path.exists():
+        s=load(path)
+        require(s["fingerprint"]==fingerprint,"This run ID was already used for a different request.")
+    else:
+        preflight = rpc("crew_session",project=str(project),tool="claude-code",lead="claude-code",
+                        partner="codex",run_id=opts.run_id,goal=brief[:1000],launch=False)
+        s={"run":opts.run_id,"project":str(project),"room":preflight["room"],"mcp":str(Path(mcp).resolve()),
+           "lead":roles[0],"worker":roles[1],"reviewer":roles[2],"fingerprint":fingerprint,
+           "start":git(project,"rev-parse","HEAD"),"publish":opts.publish_draft,"session":str(uuid.uuid4())}
+        save(path,s)
+    if s.get("finished"):
+        print(json.dumps({"phase":"completed", "room":s["room"],"task":s["task"],"head":s["head"],"url":s.get("url")}),flush=True)
+        return
+    if not s.get("task"):
+        progress(s,"planning",f"{s['lead']} is handing the implementation brief to {s['worker']}.")
+        # Recover a durable handoff if the process exited before saving its ID.
+        matches = [t for r in rpc("rooms")["rooms"] if r["room"]==s["room"] for t in r["tasks"]
+                   if t["created_by"]==s["lead"] and t["owner"]==s["worker"]]
+        require(len(matches)<=1,"Multiple tasks already use this run's aliases.")
+        if matches:
+            s.update(task=matches[0]["id"],title=matches[0]["title"]);save(path,s)
+        else:
+            s["session"]=str(uuid.uuid4());save(path,s)
+            client(path,"plan",f"You are the project lead. Use crossthreads_handoff exactly once to delegate the user's brief to the assigned worker. Summarize it in a short question and preserve the concrete requirements in context. No changes or publishing by you now. User brief:\n{brief}",project)
+            s=load(path)
+    require(s.get("task"),"Claude did not create a task in the project room.")
+    if not s.get("tree"):
+        require(git(project,"rev-parse","HEAD")==s["start"],"The selected checkout moved before task creation.")
+        e=evidence(s,True)
+        require(e["branch"]=="ct/"+s["task"] and e["base"]==s["start"],"Task checkout no longer matches the selected revision.")
+        s.update(tree=e["worktree"],base=e["base"]);save(path,s)
+    if not s.get("head"):
+        progress(s,"working",f"{s['worker']} is implementing the brief in its own Git checkout.")
+        client(path,"worker","Read crossthreads_room_wait for the assigned task. Implement only its explicit scope in this checkout. Use the shell to inspect files and run applicable local checks. Do not make a git commit yourself, push, publish or access unrelated files. When verified, use commit_task to commit and report what changed and which checks passed. If you cannot finish, leave the task open.",s["tree"])
+        s=load(path)
+    require(s.get("head"),"Codex did not produce a verified local commit. Inspect the task checkout.")
+    e=evidence(s)
+    require(e["head"]==s["head"] and e["base"]==s["base"] and not e["dirty"],"The task checkout changed during the run.")
+    if e["task"]["status"]!="done":
+        bridge(s,"task",room=s["room"],me=s["worker"],id=s["task"],status="done",result=s["result"])
+    if not s.get("verdict"):
+        request=rpc("workspace_review",room=s["room"],id=s["task"],project=str(project),reviewer=s["reviewer"],
+                    expected_head=s["head"],expected_base=s["base"],request_id="factory-"+s["run"])
+        matches=[r for r in request["reviews"] if r["head"]==s["head"] and r["reviewer"]==s["reviewer"]]
+        require(len(matches)==1,"Cannot identify the commit-pinned review.")
+        review=matches[0];s["review"]=review["id"];save(path,s)
+        if review["state"]=="requested":
+            progress(s,"reviewing",f"{s['reviewer']} is reviewing commit {s['head'][:12]}.")
+            client(path,"review",f"You are the independent reviewer {s['reviewer']}. Read your request via crossthreads_room_wait. Inspect the exact committed diff via inspect_commit (empty path = summary, path = file diff, offset = pagination). Check it against this brief: {brief}\nUse submit_review to record an honest approval or request changes. Describe checked evidence, blockers and test limitations. Do not accept a worker's assertion as proof.",s["tree"])
+            review=next(r for r in evidence(s)["reviews"] if r["id"]==s["review"])
+        require(review["state"] in {"approved","changes_requested"},"The reviewer did not record a commit-pinned decision.")
+        s.update(verdict=review["state"],review_text=review.get("response") or "");save(path,s)
+    if not s.get("acknowledged"):
+        progress(s,"collecting",f"{s['lead']} is collecting the task result and {s['reviewer']}’s decision.")
+        client(path,"collect","Use crossthreads_handoff_result to collect your actual worker result and independent review. Then call acknowledge with the task outcome, commit and actual review decision, including any blocker. Do not publish yet.",project)
+        s=load(path)
+    require(s.get("acknowledged"),"The lead did not acknowledge the returned result.")
+    require(s["verdict"]=="approved","The independent reviewer requested changes. Read the decision in the project room.")
+    if opts.publish_draft and not s.get("url"):
+        body=path.parent/"pull-request.md";body.write_text(f"## Project request\n\n{brief}\n\n## Implementation\n\n{s['result']}\n\n## Independent review\n\n{s['review_text']}\n")
+        s["publisher"]=[sys.executable,"-I",str(HERE/"publish-reviewed-draft.py"),"--project",str(project),"--room",s["room"],
+                        "--task",s["task"],"--head",s["head"],"--reviewer",s["reviewer"],"--review-id",s["review"],
+                        "--repo",opts.repo,"--base",opts.base,"--title",s["title"],"--body-file",str(body)]
+        save(path,s)
+        progress(s,"publishing","Running publication checks for the approved commit and opening the authorized draft.")
+        client(path,"publish","The human explicitly requested a draft. Call publish_reviewed_draft once, which runs the mandatory checks and publishes only the approved revision. Report the returned URL.",project)
+        s=load(path);require(s.get("url"),s.get("publication_error") or "Draft publication did not complete. Check the project's test and GitHub configuration.")
+    s["finished"]=True;save(path,s)
+    message = "Completed the independent review of " + s["head"][:12] + "."
+    if s.get("url"):
+        message += " Draft: " + s["url"]
+        if s.get("checks"):
+            message += "\nVerified checks: " + ", ".join(s["checks"])
+    progress(s, "completed", message, head=s["head"], url=s.get("url"), checks=s.get("checks", []))
+
+
+def main():
+    os.umask(0o077)
+    parser=argparse.ArgumentParser(description=__doc__)
+    for arg in ("project","request","run-id"):
+        parser.add_argument("--"+arg,required=True)
+    for arg,default in (("lead","Claude"),("worker","Codex"),("reviewer","Béa")):
+        parser.add_argument("--"+arg,default=default)
+    parser.add_argument("--state-dir")
+    parser.add_argument("--repo")
+    parser.add_argument("--base")
+    parser.add_argument("--publish-draft",action="store_true")
+    args=parser.parse_args()
+    folder=Path(args.state_dir or tempfile.mkdtemp(prefix="crossthreads-factory-"))
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if os.name=="posix":
+        import fcntl
+        require(folder.stat().st_uid==os.getuid() and not folder.stat().st_mode & 0o077,"Use a private, owner-only run directory.")
+    path=folder/"state.json"
+    try:
+        with (folder/"run.lock").open("a") as lock:
+            if os.name=="posix":
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            run(args,path)
+    except (FactoryError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        msg=str(exc) if isinstance(exc,FactoryError) else "The local run could not continue ("+type(exc).__name__+"). Verify local tools, credentials and the project checkout."
+        progress(load(path) if path.exists() else {},"blocked",msg)
+        return 1
+    return 0
+
+
+if __name__=="__main__":
+    sys.exit(main())

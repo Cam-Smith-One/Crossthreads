@@ -9,6 +9,9 @@ a tagged release.
 
 ### Software factory
 
+- **Run from the composer.** In Projects choose **Factory run**, dictate or type a brief, choose the published checkout and confirm draft publication. Claude Code delegates to Codex in a task worktree. A separate Claude Code reviewer checks the commit. After approval, the original lead collects the result and invokes the project checks and draft publication tool. The project conversation records the task, decision, checks and GitHub link. This workflow uses signed-in Claude Code, Codex and GitHub CLIs and Python 3 on the desktop. Documentation changes receive scoped checks. Other changes require supported project checks in a local sandbox.
+- **Work across project conversations.** Keep task tabs open, resume the last conversation from the project sidebar, and view task changes beside chat. The composer adapts the open-source [BB prompt box](https://github.com/get-bb/bb/tree/feac1ee3f2bd688486932c96b30e91faefe5bd5f/plugins/composer) for project messaging and factory work.
+
 - **Projects and named teams.** Connect a local checkout or clone a repository from your signed-in GitHub account. Choose your lead and teammates from Claude Code, Codex, Gemini CLI and Grok Build. Keep their native connectors and permissions. Address them by the same names in project conversations and voice sessions.
 - **Live handoffs.** Follow a task from the lead to its assignee and back. Give parallel tasks separate Git worktrees. Open the handoff review to inspect the branch, changes, pull request and checks, then discuss a specific diff or review comment with a teammate.
 - **Commit review.** Request a decision on an exact commit and record the reviewer’s answer against that revision. Editing or advancing the branch distinguishes the earlier decision from the current working copy.

@@ -1,5 +1,8 @@
 import * as React from "react";
-import { ArrowLeft, ArrowUp, ChevronDown, Mic, MoreHorizontal, Phone, PhoneOff, Square, Users, Volume2 } from "lucide-react";
+import { ArrowLeft, ArrowUp, Bookmark, ChevronDown, Code2, FolderGit2, Headphones, Laptop, ListTodo, Mic, Paperclip, Pencil, Phone, PhoneOff, Settings2, Square, Target, Trash2, Users, Volume2, Workflow } from "lucide-react";
+import { FactoryFields, useFactoryRun } from "./FactoryBrief";
+import { PromptBox, PromptBoxActionsMenu } from "./PromptBox";
+import { appendTranscript, autoGrowTextarea, isModifierSubmitKeyEvent, isNonImeKey } from "@/lib/bbComposer";
 import { useGrokBot } from "./GrokBot";
 import { createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
@@ -14,7 +17,8 @@ import "./room-composer.css";
 
 interface Recognition {
   lang: string;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  interimResults?: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }> & {isFinal?:boolean}> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start(): void;
@@ -47,6 +51,15 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   onError: (message: string) => void;
 }) {
   const label = useProjectAgentName(room.room);
+  const [mode,setMode] = React.useState<"chat"|"factory">("chat");
+  const factoryMode = mode === "factory" && canUseModels;
+  const factory = useFactoryRun(room.room,factoryMode);
+  const [mention,setMention] = React.useState<{from:number;to:number;query:string}|null>(null);
+  const [choice,setChoice] = React.useState(0);
+  const [factoryError,setFactoryError] = React.useState("");
+  const [interim,setInterim] = React.useState("");
+  const attachmentInput = React.useRef<HTMLInputElement>(null);
+  const submitLock = React.useRef(false);
   const draftKey = context ? "ct-task-drafts:" + JSON.stringify([room.room, context.taskId, context.reviewKey || ""]) : "ct-room-drafts:" + room.room;
   const [initialDrafts] = React.useState(() => readDrafts(draftKey));
   const [route, setRoute] = React.useState([requestedVoice || (Object.keys(initialDrafts.texts).length ? initialDrafts.target : defaultRecipient)]);
@@ -70,10 +83,17 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   React.useLayoutEffect(() => {
     const field = input.current;
     if (!field) return;
-    field.style.height = "auto";
-    field.style.height = Math.min(field.scrollHeight + 2, 156) + "px";
+    const resize=()=>autoGrowTextarea(field,42,Math.min(210,window.innerHeight*.25));
+    resize();
+    let width=field.clientWidth;
+    const observer=new ResizeObserver(()=>{
+      if(field.clientWidth!==width){width=field.clientWidth;resize();}
+    });
+    observer.observe(field);
+    return ()=>observer.disconnect();
   }, [draft, target]);
   function setDraft(update: React.SetStateAction<string>) {
+    if(factoryMode)factory.setAllowed(false);
     setDrafts(previous => {
       const current = Object.hasOwnProperty.call(previous, target) ? previous[target] : "";
       const text = typeof update === "function" ? update(current) : update;
@@ -88,6 +108,9 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       else sessionStorage.removeItem(draftKey);
     } catch { /* Keep drafts in memory if the browser cannot save them. */ }
   }, [draftKey, target, drafts]);
+  type Parked = {text:string;to:string;mode:"chat"|"factory"};
+  const [parked,setParked] = React.useState<Parked|null>(()=>{try{const r=JSON.parse(sessionStorage.getItem(draftKey+":parked")||"null");return r && typeof r.text==="string" && typeof r.to==="string" && ["chat","factory"].includes(r.mode) ? r : null;}catch{return null;}});
+  function park(next:Parked|null) {setParked(next);try{if(next)sessionStorage.setItem(draftKey+":parked",JSON.stringify(next));else sessionStorage.removeItem(draftKey+":parked");}catch{/* Optional. */}}
   const [sending, setSending] = React.useState(false);
   const [recording, setRecording] = React.useState(false);
   const [readAloud, setReadAloud] = React.useState(false);
@@ -97,6 +120,11 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   const reviewedVoice = React.useRef(false);
   const [voiceOptions, setVoiceOptions] = React.useState(false);
   const [notice, setNotice] = React.useState("");
+  React.useEffect(()=>{
+    if(context) return;
+    const key="ct-factory-notice:"+room.room;
+    try {const message=sessionStorage.getItem(key);if(message){setNotice(message);sessionStorage.removeItem(key);}} catch { /* Optional. */ }
+  },[room.room,context?.taskId]);
   const mic = React.useRef<Recognition | null>(null);
   const cursor = React.useRef(0);
   const speech = window as SpeechWindow;
@@ -226,17 +254,21 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     const session = new Recognizer();
     mic.current = session;
     session.lang = navigator.language;
+    session.interimResults = true;
+    setInterim("");
     let spoken = "";
     session.onresult = (e) => {
       const transcript = Array.from(e.results, result => result[0].transcript).join(" ").trim();
-      if (direct) spoken = transcript;
-      else if (transcript) setDraft(previous => [previous.trimEnd(), transcript].filter(Boolean).join(" "));
+      spoken = transcript;
+      setInterim(transcript);
     };
-    session.onerror = (e) => setNotice(e.error === "not-allowed" ? "Microphone access was denied. Enable it in browser settings or type below." : "Dictation stopped (" + e.error + "). You can try again or type.");
+    session.onerror = (e) => { spoken="";setInterim("");setNotice(e.error === "not-allowed" ? "Microphone access was denied. Enable it in browser settings or type below." : "Dictation stopped (" + e.error + "). You can try again or type."); };
     session.onend = () => {
       mic.current = null;
       setRecording(false);
-      if (!direct || !spoken || !live.current) return;
+      setInterim("");
+      if (!spoken || !live.current) return;
+      if (!direct) { setDraft(previous => appendTranscript(previous, spoken)); return; }
       setSending(true);
       const handoff = voiceHandoff(spoken, roster.current);
       if (handoff) {
@@ -276,18 +308,57 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     window.speechSynthesis?.cancel();
     setRoute(next);
   }
+  const mentions = mention ? people.filter(a=>[a.name,a.label].some(n=>n.toLowerCase().includes(mention.query.toLowerCase()))).slice(0,8) : [];
+  function pickAgent(name:string) {
+    if (!mention) return;
+    const text = draft.slice(0,mention.from) + draft.slice(mention.to);
+    setMention(null);
+    setDrafts(old=>{
+      const next={...old};
+      if (name!==target) delete next[target];
+      const combined=[name!==target ? old[name] : "",text.trimStart()].filter(Boolean).join("\n");
+      if(combined) next[name]=combined; else delete next[name];
+      return next;
+    });
+    changeRoute([...route,name]); input.current?.focus();
+  }
+  function changeMode(next:"chat"|"factory") {
+    if (inCall) endCall();
+    setMode(next);setPanel(null);setVoiceOptions(false);setMention(null);setNotice("");setFactoryError("");factory.setAllowed(false);input.current?.focus();
+  }
+  async function attach(files: FileList|null) {
+    const file=files?.[0];
+    if (!file) return;
+    try {
+      if(file.size>10000) throw new Error("Attach a text file under 10 KB, or paste a smaller excerpt.");
+      const text=await file.text();
+      if(/[\u0000-\u0008\u000e-\u001a\ufffd]/.test(text)) throw new Error("Choose a plain-text file.");
+      setDraft(old=>[old.trimEnd(),"File: "+file.name+"\n"+text].filter(Boolean).join("\n\n"));input.current?.focus();
+    } catch(e) {onError(String(e));}
+    finally{if(attachmentInput.current)attachmentInput.current.value="";}
+  }
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft.trim() || sending || recording || (context?.review && !target)) return;
+    if (!draft.trim() || sending || submitLock.current || recording || (!factoryMode && context?.review && !target) || (factoryMode && (!factory.allowed || factory.issue))) return;
+    submitLock.current=true;
     setSending(true);
     try {
-      await post(draft.trim(), target);
+      if (factoryMode) {
+        const id=await factory.submit(draft);
+        const receipt="Factory run " + id + " started. Follow the crew in the conversation.";
+        setNotice(receipt);
+        if(context) {
+          try {sessionStorage.setItem("ct-factory-notice:"+room.room,receipt);} catch { /* Optional. */ }
+          window.location.hash="/rooms/"+encodeURIComponent(room.room);
+        }
+        setFactoryError("");setMode("chat");
+      } else await post(draft.trim(), target);
       setDraft("");
       onSent();
       if (live.current && document.activeElement === document.body) input.current?.focus();
     }
-    catch (err) { onError(String(err)); }
-    finally { setSending(false); }
+    catch (err) { if(factoryMode)setFactoryError(String(err).replace(/^Error:\s*/,""));else onError(String(err)); }
+    finally { submitLock.current=false;setSending(false); }
   }
 
   return <form onSubmit={send} className="room-composer" onKeyDown={e => {
@@ -296,7 +367,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     setVoiceOptions(false);
     (panel === "voice" ? voiceButton : optionsButton).current?.focus();
   }}>
-    {context && <div className="rounded-lg border border-primary/25 bg-card px-3 py-2 text-xs">
+    {context && !factoryMode && <div className="rounded-lg border border-primary/25 bg-card px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-semibold">{context.review ? "Review with " : "Task message to "}{target ? label(target) : "everyone"}</p>
         {context.review && <a className="text-muted-foreground underline" href={taskRoomLink(room.room,context.taskId)}>Remove attachment</a>}
@@ -370,39 +441,60 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
         }}><Volume2 />Read replies aloud</Button>}
       <p className="room-composer-keys"><kbd>Enter</kbd> send <span>·</span> <kbd>Shift + Enter</kbd> new line</p>
     </section>}
-    <div className="room-composer-box">
-      <Textarea ref={input} value={draft} readOnly={sending} onChange={e => setDraft(e.target.value)} rows={1}
-        placeholder={target ? "Message " + label(target) + "…" : context?.review ? "Write a review question…" : "Message your team…"}
-        aria-label="Message" className="room-composer-input" onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
-        }} />
-      <div className="room-composer-bar">
-        {!inCall && <label className="room-composer-address" title={target ? "Send to " + label(target) : "Send to everyone in the project"}>
-          <Users aria-hidden="true" />
-          <span className="room-composer-recipient"><span>To</span> {target ? label(target) : context?.review ? "Choose reviewer" : "Team"}</span>
-          <ChevronDown aria-hidden="true" />
-          <NativeSelect aria-label="Address next message to" value={target} disabled={sending || recording}
-            onChange={e => { changeRoute([...route, e.target.value]); input.current?.focus(); }}>
-            {!context?.review ? <option value="">Everyone in the project</option> : !target && <option value="" disabled>Choose a reviewer</option>}
-            {target && !people.some(agent => agent.name === target) && <option value={target}>{label(target)} · away</option>}
-            {people.map(agent => <option key={agent.name} value={agent.name}>{agent.label} · {agent.status}</option>)}
-          </NativeSelect>
-        </label>}
-        {!inCall && route.length > 1 && <Button type="button" variant="ghost" size="icon-sm" disabled={sending || recording}
-          aria-label={"Back to " + (label(route[route.length - 2]) || "everyone")} title={"Back to " + (label(route[route.length - 2]) || "everyone")}
-          onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft /></Button>}
-        {!inCall && <Button ref={optionsButton} type="button" size="icon-sm" variant="ghost" aria-label="Message options" title="Message options"
-          disabled={recording} aria-controls={panelId + "-options"} aria-expanded={panel === "options"}
-          onClick={() => { setVoiceOptions(false); setPanel(panel === "options" ? null : "options"); }}><MoreHorizontal /></Button>}
-        <span className="room-composer-spacer" />
-        {!inCall && recording && <Button type="button" size="sm" variant="secondary" onClick={() => dictate()}><Square />Finish dictation</Button>}
-        {!inCall && !recording && <Button ref={voiceButton} type="button" size="sm" variant="ghost" className="room-composer-call"
-          aria-label="Voice call" title="Voice call" disabled={recording || sending} aria-controls={panelId + "-voice"} aria-expanded={panel === "voice"}
-          onClick={() => { setVoiceOptions(false); setPanel(panel === "voice" ? null : "voice"); }}><Phone /><span>Voice</span></Button>}
-        <Button type="submit" size="icon" className="room-composer-send" aria-label="Send message" title="Send message (Enter)"
-          disabled={!draft.trim() || sending || recording || (Boolean(context?.review) && !target)}><ArrowUp /></Button>
-      </div>
-    </div>
+    {factoryMode && context && <p className="text-xs text-muted-foreground">Starts a new task in {room.label} with just this brief.</p>}
+    {factoryMode && <FactoryFields room={room} run={factory} busy={sending}/>}
+    {factoryMode && factoryError && <p role="alert" className="text-xs text-destructive">{factoryError}</p>}
+    {parked && <div className="room-parked"><Bookmark size={13}/><small>Saved</small><span title={parked.text}>{parked.text}</span>
+      <button type="button" disabled={sending || recording} title="Edit saved draft" aria-label="Edit saved draft" onClick={()=>{
+        const previous=draft.trim()?{text:draft,to:target,mode}:null;
+        changeMode(parked.mode);changeRoute([...route,parked.to]);setDrafts(old=>({...old,[parked.to]:parked.text}));park(previous);
+      }}><Pencil size={13}/></button><button type="button" aria-label="Remove saved draft" onClick={()=>park(null)}><Trash2 size={13}/></button></div>}
+    <input type="file" ref={attachmentInput} accept="text/*,.md,.json,.yaml,.yml,.toml,.ts,.tsx,.js,.rs,.py,.diff,.patch" hidden onChange={e=>void attach(e.target.files)}/>
+    <PromptBox editor={<>
+      {mention && mentions.length>0 && <div className="room-mention-menu" role="listbox" id={panelId+"-mentions"} aria-label="Mention an agent">
+        {mentions.map((a,i)=><button type="button" role="option" aria-selected={choice%mentions.length===i} key={a.name} onMouseDown={e=>e.preventDefault()} onClick={()=>pickAgent(a.name)}><Users size={13}/>{a.label}<small>{a.status}</small></button>)}
+      </div>}
+      <Textarea ref={input} value={draft} readOnly={sending} onChange={e=>{
+        const text=e.target.value, end=e.target.selectionStart;setDraft(text);setFactoryError("");
+        const query=!factoryMode && /(?:^|\s)@([^@\s]*)$/.exec(text.slice(0,end));setChoice(0);setMention(query?{from:end-query[1].length-1,to:end,query:query[1]}:null);
+      }} rows={1} placeholder={factoryMode ? "Give Claude a factory brief…" : target ? "Message " + label(target) + "…" : "Message your team…  @ to choose an agent"}
+        aria-label="Message" aria-controls={mention?panelId+"-mentions":undefined} className="room-composer-input" onKeyDown={e=>{
+          if (mention && mentions.length && !e.nativeEvent.isComposing) {
+            if(e.key==="ArrowDown" || e.key==="ArrowUp"){e.preventDefault();setChoice((choice+mentions.length+(e.key==="ArrowDown"?1:-1))%mentions.length);return;}
+            if(e.key==="Escape"){e.preventDefault();setMention(null);return;}
+            if(e.key==="Enter" || e.key==="Tab"){e.preventDefault();pickAgent(mentions[choice%mentions.length].name);return;}
+          }
+          const plainEnter=isNonImeKey(e,"Enter") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !window.matchMedia("(pointer: coarse)").matches;
+          if(isModifierSubmitKeyEvent(e.nativeEvent) || plainEnter){e.preventDefault();e.currentTarget.form?.requestSubmit();}
+        }}/>
+      {recording && <p className="room-live-transcript" role="status"><Mic size={13}/>{interim || "Listening…"}</p>}
+    </>} actions={<>
+      <PromptBoxActionsMenu disabled={sending||recording} focusEditor={()=>input.current?.focus()} actions={[
+        {label:"Attach text file",icon:Paperclip,run:()=>attachmentInput.current?.click()},
+        {label:"Insert goal",icon:Target,run:()=>setDraft(old=>[old.trimEnd(),"Goal: \nAcceptance criteria: "].filter(Boolean).join("\n\n"))},
+        {label:"Insert plan",icon:ListTodo,run:()=>setDraft(old=>[old.trimEnd(),"Plan the work, identify the files involved, and ask before implementing."].filter(Boolean).join("\n\n"))},
+        {label:"Insert review snippet",icon:Code2,run:()=>setDraft(old=>[old.trimEnd(),"Review the exact commit, run relevant checks, and report any blockers."].filter(Boolean).join("\n\n"))},
+        {label:"Save draft for later",icon:Bookmark,disabled:!draft.trim()||!!parked,run:()=>{park({text:draft,to:target,mode});setDraft("");}},
+        {label:"Message options",icon:Settings2,run:()=>setPanel(panel==="options"?null:"options")},
+      ]}/>
+      {canUseModels && <label className="room-composer-address" title="Composer mode"><Workflow/><span>{factoryMode?"Factory run":"Chat"}</span><ChevronDown/>
+        <NativeSelect aria-label="Composer mode" disabled={sending||recording} value={mode} onChange={e=>changeMode(e.target.value as "chat"|"factory")}><option value="chat">Chat</option><option value="factory">Factory run</option></NativeSelect></label>}
+      {!inCall && !factoryMode && <label className="room-composer-address" title="Choose recipient"><Users/><span className="room-composer-recipient">{target ? label(target) : context?.review ? "Reviewer" : "Team"}</span><ChevronDown/>
+        <NativeSelect aria-label="Address next message to" value={target} disabled={sending||recording} onChange={e=>{setMention(null);changeRoute([...route,e.target.value]);input.current?.focus();}}>
+        {!context?.review ? <option value="">Everyone in the project</option> : !target && <option value="" disabled>Choose reviewer</option>}
+        {target && !people.some(a=>a.name===target) && <option value={target}>{label(target)} · away</option>}
+        {people.map(a=><option value={a.name} key={a.name}>{a.label} · {a.status}</option>)}</NativeSelect></label>}
+      {!inCall && !factoryMode && route.length>1 && <Button type="button" variant="ghost" size="icon-sm" aria-label={"Back to "+(label(route[route.length-2])||"everyone")} onClick={()=>changeRoute(route.slice(0,-1))}><ArrowLeft/></Button>}
+      <span className="room-composer-spacer"/>
+      {!inCall && Recognizer && <Button type="button" size="icon-sm" variant={recording?"secondary":"ghost"} aria-label={recording?"Finish dictation":"Dictate brief"} title={recording?"Finish dictation":"Dictate into this message"}
+        disabled={sending} onClick={()=>{if(recording || reviewedVoice.current)dictate();else setVoiceOptions(!voiceOptions);}}>{recording?<Square/>:<Mic/>}</Button>}
+      {!factoryMode && !inCall && !recording && <Button ref={voiceButton} type="button" size="icon-sm" variant="ghost" aria-label="Voice call" title="Voice call" disabled={sending} aria-expanded={panel==="voice"}
+        onClick={()=>{setVoiceOptions(false);setPanel(panel==="voice"?null:"voice");}}><Headphones/></Button>}
+    </>} submit={<Button data-promptbox-submit-action="" type="submit" size="icon" className="room-composer-send" aria-label={factoryMode?"Start factory run":"Send message"} title={factoryMode?"Start factory run":"Send message"}
+        disabled={!draft.trim() || sending || recording || (factoryMode && (!factory.allowed || !!factory.issue || new TextEncoder().encode(draft.trim()).length>8000)) || (!factoryMode && Boolean(context?.review)&&!target)}><ArrowUp/></Button>}
+      footer={<div className="room-composer-footer"><span><FolderGit2/>{room.label}</span><span><Laptop/>{canUseModels?"This computer":"Paired device"}</span>
+        <span>{factoryMode?"Factory · "+(factory.allowed?"Draft PR allowed":"Review permissions"):context?"Task context":"Project conversation"}</span></div>}/>
+    {factoryMode && new TextEncoder().encode(draft.trim()).length>8000 && <p role="alert" className="text-xs text-destructive">Shorten the brief to 8,000 UTF-8 bytes.</p>}
     {voiceOptions && !recording && <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
       <span className="min-w-40 flex-1">Your browser may send audio to its speech service. Review the transcript before sending.</span>
       <Button type="button" size="sm" variant="secondary" disabled={sending}

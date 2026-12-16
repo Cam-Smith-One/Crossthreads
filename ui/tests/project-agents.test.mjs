@@ -19,6 +19,7 @@ test("a project rename retains the exact address and seeds later sessions of its
   assert.equal(projectAgentName("acme/design",id+"@studio"), "Ada");
   assert.equal(spokenAgentText(id+" returned tk_cabc100.", alias=>projectAgentName("acme/design",alias)), "Ada returned the task.");
   assert.equal(projectAgentName("other","claude-1234cafe"), "Claude");
+  assert.equal(spokenAgentText("béa-1234cafe reviewed", alias => projectAgentName("other",alias)), "Béa reviewed");
 });
 
 test("explicit voice routing resolves a unique live name without changing its address", () => {
