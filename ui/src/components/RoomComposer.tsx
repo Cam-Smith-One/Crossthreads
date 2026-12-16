@@ -1,7 +1,9 @@
 import * as React from "react";
 import { ArrowLeft, Mic, Phone, PhoneOff, Send, Square, Volume2 } from "lucide-react";
-import { getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
+import { useGrokBot } from "./GrokBot";
+import { createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
+import { contextText, taskRoomLink, type ConversationContext } from "@/lib/reviewConversation";
 import { isVoiceReply } from "@/lib/roomVoice";
 import { useProjectAgentName, spokenAgentText, voiceHandoff } from "@/lib/projectAgents";
 import { RoomAgentNames } from "./RoomAgentNames";
@@ -23,16 +25,18 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 
-function readDrafts(room: string): { target: string; texts: Record<string, string> } {
+function readDrafts(key: string): { target: string; texts: Record<string, string> } {
   try {
-    const saved = JSON.parse(sessionStorage.getItem("ct-room-drafts:" + room) || "null");
+    const saved = JSON.parse(sessionStorage.getItem(key) || "null");
     if (saved && typeof saved.target === "string" && saved.texts && typeof saved.texts === "object")
       return { target: saved.target, texts: Object.fromEntries(Object.entries(saved.texts).filter((e): e is [string,string] => typeof e[1] === "string")) };
   } catch { /* Session storage is optional. */ }
   return { target: "", texts: {} };
 }
 
-export function RoomComposer({ canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError }: {
+export function RoomComposer({ context, defaultRecipient = "", canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError }: {
+  context?: ConversationContext;
+  defaultRecipient?: string;
   requestedVoice?: string;
   canUseModels?: boolean;
   room: RoomView;
@@ -42,8 +46,17 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
   onError: (message: string) => void;
 }) {
   const label = useProjectAgentName(room.room);
-  const [initialDrafts] = React.useState(() => readDrafts(room.room));
-  const [route, setRoute] = React.useState([requestedVoice || initialDrafts.target]);
+  const draftKey = context ? "ct-task-drafts:" + JSON.stringify([room.room, context.taskId, context.reviewKey || ""]) : "ct-room-drafts:" + room.room;
+  const [initialDrafts] = React.useState(() => readDrafts(draftKey));
+  const [route, setRoute] = React.useState([requestedVoice || (Object.keys(initialDrafts.texts).length ? initialDrafts.target : defaultRecipient)]);
+  const input = React.useRef<HTMLTextAreaElement>(null);
+  React.useEffect(() => {
+    if (!context?.reviewKey) return;
+    const focus = () => input.current?.focus();
+    focus();
+    window.addEventListener("ct-review-focus", focus);
+    return () => window.removeEventListener("ct-review-focus", focus);
+  }, [context?.reviewKey]);
   const target = route[route.length - 1];
   const [voiceChoice, setVoiceChoice] = React.useState("");
   const [callLead, setCallLead] = React.useState("");
@@ -60,11 +73,10 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
   }
   React.useEffect(() => {
     try {
-      const key = "ct-room-drafts:" + room.room;
-      if (Object.keys(drafts).length) sessionStorage.setItem(key, JSON.stringify({ target, texts: drafts }));
-      else sessionStorage.removeItem(key);
+      if (Object.keys(drafts).length) sessionStorage.setItem(draftKey, JSON.stringify({ target, texts: drafts }));
+      else sessionStorage.removeItem(draftKey);
     } catch { /* Keep drafts in memory if the browser cannot save them. */ }
-  }, [room.room, target, drafts]);
+  }, [draftKey, target, drafts]);
   const [sending, setSending] = React.useState(false);
   const [recording, setRecording] = React.useState(false);
   const [readAloud, setReadAloud] = React.useState(false);
@@ -88,18 +100,45 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
     getRoomProviders().then(r => { if (active) setModels(r.providers ?? []); }).catch(() => {});
     return () => { active = false; };
   }, [canUseModels]);
+  const bot = useGrokBot(canUseModels);
   const readyModels = models.filter(m => m.ready && m.author);
-  const people = room.agents.filter(a => !a.name.startsWith("provider/")).map(a => ({
+  const people = room.agents.filter(a => !a.name.startsWith("provider/") && !a.name.startsWith("grok-bot/")).map(a => ({
     name: a.name, label: label(a.name), listening: a.listening, status: a.listening ? "listening" : "away",
   })).concat(readyModels.map(m => ({
     name: m.author, label: label(m.author, m.model), listening: true, status: PROVIDERS[m.id],
   })));
+  if (bot?.ready && bot.author) people.push({name:bot.author, label:label(bot.author), listening:true, status:"relay routine"});
   const roster = React.useRef(people);
   roster.current = people;
   const available = people.filter(agent => agent.listening);
   const assignedTasks = (room.tasks ?? []).filter(t => (t.status === "todo" || t.status === "doing") && readyModels.some(m => m.author === t.owner));
 
-  async function post(text: string, to: string, taskId?: string) {
+  async function post(message: string, to: string, taskId?: string) {
+    if (context?.review && !to) throw new Error("Choose a reviewer before sending.");
+    const text = context && !taskId ? message + "\n\n" + contextText(context) : message;
+    const limit = to.startsWith("provider/") ? 16 * 1024 : 32 * 1024;
+    if (new TextEncoder().encode(text).length > limit) throw new Error("The message and attachment exceed this recipient’s size limit. Shorten the message or attach a smaller excerpt.");
+    if (to.startsWith("grok-bot/")) {
+      if (!bot?.ready || bot.author !== to) throw new Error("Choose the configured Grok Bot in this room.");
+      if (Array.from(text).length > 8000) throw new Error("Shorten the bot task to 8,000 characters including its attachment.");
+      const payload = JSON.stringify([room.room, to, text, context?.taskId]);
+      if (pendingTurn.current.payload !== payload) pendingTurn.current = {payload, id:crypto.randomUUID()};
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload)));
+      const key = "ct-bot-request:" + Array.from(digest, b => b.toString(16).padStart(2,"0")).join("");
+      try {
+        pendingTurn.current.id = sessionStorage.getItem(key) || pendingTurn.current.id;
+        sessionStorage.setItem(key, pendingTurn.current.id);
+      } catch { /* In-memory retries still reuse the same task. */ }
+      const {task} = await createWorkspaceTask(room.room, Array.from(message).slice(0,100).join("").trim(), text, pendingTurn.current.id);
+      const job = await assignGrokBot(room.room, task.id, {source_task_id:context?.taskId});
+      try { sessionStorage.removeItem(key); } catch { /* Optional. */ }
+      pendingTurn.current = {payload:"", id:""};
+      const update = job.status === "failed" || job.status === "unconfirmed"
+        ? job.message + " Open Grok Bot to retry."
+        : "Task sent to " + label(to) + ". Its answer will appear here.";
+      setNotice(update);
+      return update;
+    }
     if (!to.startsWith("provider/")) return postToRoom(room.room, text, to || undefined);
     const model = readyModels.find(m => m.author === to);
     if (!model) throw new Error("This model has changed. Choose an available participant.");
@@ -198,8 +237,8 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
         return;
       }
       setNotice("Sending to " + label(target) + "…");
-      post(spoken, target).then(() => {
-        if (live.current) { onSent(); setNotice("Sent to " + label(target) + ". Tap to talk again."); }
+      post(spoken, target).then(result => {
+        if (live.current) { onSent(); setNotice(typeof result === "string" ? result : "Sent to " + label(target) + ". Tap to talk again."); }
       }).catch(err => {
         if (live.current) { setDraft(previous => [previous, spoken].filter(Boolean).join(" ")); setNotice("Voice turn saved in your draft."); onError(String(err)); }
       }).finally(() => { if (live.current) setSending(false); });
@@ -235,9 +274,25 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
   }
 
   return <form onSubmit={send} className="space-y-2 border-t bg-muted/30 p-3">
-    {canUseModels && !inCall && <div className="flex flex-wrap items-center gap-2">
+    {context && <div className="rounded-lg border border-primary/25 bg-card px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold">{context.review ? "Review with " : "Task message to "}{target ? label(target) : "everyone"}</p>
+        {context.review && <a className="text-muted-foreground underline" href={taskRoomLink(room.room,context.taskId)}>Remove attachment</a>}
+      </div>
+      <p className="mt-1 break-words text-muted-foreground">
+        {context.taskTitle} · <code>{context.taskId}</code>
+        {context.branch && <> · <code>{context.branch}</code></>}
+        {context.commit && <> @ <code title={context.commit}>{context.commit.slice(0,12)}</code></>}
+      </p>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-foreground">{context.review?.comment ? "Attached review comment" : context.review?.diff ? "Attached diff excerpt" : "Included task context"}</summary>
+        <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2">{contextText(context)}</pre>
+      </details>
+      {context.review && target.startsWith("provider/") && <p className="mt-2 text-muted-foreground">Sending shares this attachment with the selected model provider.</p>}
+    </div>}
+    {canUseModels && !inCall && !context?.review && <div className="flex flex-wrap items-center gap-2">
       <ModelParticipant room={room.room} onSaved={(profiles, picked) => { setModels(profiles); changeRoute([...route, picked.author]); }} />
-      {assignedTasks.map(t => <Button key={t.id} type="button" size="sm" variant="outline" disabled={sending || recording} onClick={() => answerTask(t.id, t.owner)}>Send task to model · {t.title}</Button>)}
+      {assignedTasks.filter(t => !context || t.id === context.taskId).map(t => <Button key={t.id} type="button" size="sm" variant="outline" disabled={sending || recording} onClick={() => answerTask(t.id, t.owner)}>Send task to model · {t.title}</Button>)}
     </div>}
     {people.length > 0 && !inCall && <RoomAgentNames room={room.room} agents={people} />}
     <section aria-label="Agent voice session" className="rounded-lg border bg-card px-3 py-2.5">
@@ -281,11 +336,12 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
           : "Browser speech recognition may process audio online. Your transcript goes to the room."}</span>
       </div>}
     </section>
+    {target.startsWith("grok-bot/") && <p className="text-xs text-muted-foreground">Sending creates a task and shares its text and included context with the bot’s relay.</p>}
     {!inCall && <div className="flex flex-wrap items-center gap-2">
       <NativeSelect aria-label="Address next message to" value={target} disabled={sending || recording}
         className="h-8 w-auto max-w-full" onChange={e => changeRoute([...route, e.target.value])}>
-        <option value="">Everyone in the room</option>
-        {target && !people.some(a => a.name === target) && <option value={target}>{label(target)} · away</option>}
+        {!context?.review && <option value="">Everyone in the room</option>}
+        {target && !people.some(agent => agent.name === target) && <option value={target}>{label(target)} · away</option>}
         {people.map(agent => <option key={agent.name} value={agent.name}>{agent.label} · {agent.status}</option>)}
       </NativeSelect>
       {route.length > 1 && <Button type="button" variant="ghost" size="sm" disabled={sending || recording}
@@ -297,7 +353,7 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
         }}><Volume2 />Read replies aloud</Button>}
     </div>}
     <div className="flex items-end gap-2">
-      <Textarea value={draft} disabled={sending} onChange={e => setDraft(e.target.value)} rows={1}
+      <Textarea ref={input} value={draft} disabled={sending} onChange={e => setDraft(e.target.value)} rows={1}
         placeholder={target ? "Message " + label(target) + " in this room…" : "Message everyone…"} aria-label="Message"
         className="min-h-9 flex-1 resize-y" onKeyDown={e => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }

@@ -36,6 +36,7 @@ chrono = { workspace = true }
 dirs = { workspace = true }
 notify = "6"
 url = "2"
+ureq = { workspace = true }
 tiny_http = "0.12"
 base64 = "0.22"
 getrandom = "0.3"

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Home as HomeIcon,
-  FolderGit2,
   Laptop,
   Menu,
   Moon,
@@ -35,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/comp
 import { ThreadSheet } from "@/components/ThreadSheet";
 import { NewThreadDialog } from "@/components/NewThreadDialog";
 import { TranscriptSheet } from "@/components/TranscriptSheet";
+import { ProjectNavigation } from "@/components/ProjectNavigation";
 import { HomePage } from "@/pages/Home";
 import { DevicesPage } from "@/pages/Devices";
 import { SearchPage } from "@/pages/Search";
@@ -249,16 +249,7 @@ export function App() {
           </button>}
         </div>
       </nav>
-      {!compact && rooms?.some(r => r.room.includes("/") || r.room.startsWith("root:") || r.room.startsWith("path:")) && <details open className="ct-project-list">
-        <summary>Projects</summary>
-        {rooms.filter(r => r.room.includes("/") || r.room.startsWith("root:") || r.room.startsWith("path:")).map(r => {
-          const waiting = (r.tasks ?? []).filter(t => t.status === "blocked").length;
-          return <a key={r.room} href={"#/rooms/" + encodeURIComponent(r.room)} onClick={() => { if (drawer) setNavOpen(false); }}
-            title={r.room} aria-label={r.label + (waiting ? ", " + waiting + " blocked tasks" : "")}>
-            <FolderGit2 size={15} /><span>{r.label}</span>{waiting > 0 && <small>{waiting}</small>}
-          </a>;
-        })}
-      </details>}
+      {!compact && rooms && <ProjectNavigation rooms={rooms} close={() => { if (drawer) setNavOpen(false); }} />}
       {!compact && status && <a className="ct-nav-footer" href={phone ? "#/threads" : "#/settings/index"}>{status.conversations.toLocaleString()} sessions · {status.tools?.length ?? 0} tools</a>}
     </div>;
   }

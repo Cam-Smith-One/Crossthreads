@@ -7,9 +7,11 @@
 //! lead waits with `gather` until its tasks are all done or blocked. The board
 //! travels to the user's other devices that may message.
 
+pub mod evidence;
+
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ct_store::{RoomTask, TaskChange};
 use serde::{Deserialize, Serialize};
 
@@ -80,7 +82,7 @@ impl Daemon {
             return Ok(format!("Error: at most {MAX_PLAN} tasks in one plan."));
         }
         let room = room_id(room);
-        let created = self.assign_tasks(&me, &room, tasks)?;
+        let created = self.assign_tasks(&me, &room, tasks, None)?;
         let all = self.read_lock().room_tasks(&room)?;
         Ok(format!(
             "Planned {} task(s) in '{}'.\n{}\nCall crossthreads_gather(me, room) to wait for them.",
@@ -90,11 +92,65 @@ impl Daemon {
         ))
     }
 
-    fn assign_tasks(&self, me: &str, room: &str, tasks: &[TaskSpec]) -> Result<Vec<RoomTask>> {
+    pub(crate) fn workspace_task(
+        &self,
+        room: &str,
+        title: &str,
+        brief: &str,
+        request: Option<&str>,
+    ) -> Result<crate::Response> {
+        anyhow::ensure!(!room.trim().is_empty(), "Choose a room.");
+        let title = title.trim();
+        let brief = brief.trim();
+        anyhow::ensure!(
+            !title.is_empty()
+                && title.chars().count() <= ct_store::crew::MAX_TITLE
+                && brief.chars().count() <= ct_store::crew::MAX_BRIEF,
+            "Use a title of 1–200 characters and a brief up to 8000 characters."
+        );
+        if let Some(request) = request {
+            anyhow::ensure!(
+                (1..=128).contains(&request.len())
+                    && request
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+                "Invalid request ID."
+            );
+        }
+        let spec = TaskSpec {
+            title: title.into(),
+            brief: brief.into(),
+            ..Default::default()
+        };
+        let task = self
+            .assign_tasks("human", &room_id(room), &[spec], request)?
+            .pop()
+            .context("The workspace task was not created.")?;
+        Ok(crate::Response::WorkspaceTask { task })
+    }
+
+    fn assign_tasks(
+        &self,
+        me: &str,
+        room: &str,
+        tasks: &[TaskSpec],
+        request: Option<&str>,
+    ) -> Result<Vec<RoomTask>> {
         let device = self.device_name();
         let mut created = Vec::new();
         let mut sent = Vec::new();
         self.write_lock().crew_transaction(|store| {
+            if let Some(request) = request {
+                if let Some(id) = store.workspace_task_receipt(room, request)? {
+                    let task = store.task(&id)?.context("Previous task was removed.")?;
+                    anyhow::ensure!(
+                        task.title == tasks[0].title && task.brief == tasks[0].brief,
+                        "This request ID already belongs to a different task."
+                    );
+                    created.push(task);
+                    return Ok(());
+                }
+            }
             for spec in tasks {
                 let owner = spec.to.as_deref().and_then(norm).unwrap_or_default();
                 let t = store.add_task(
@@ -125,6 +181,9 @@ impl Daemon {
                     ));
                     let id = store.room_post(room, me, &text, Some(&owner), false, now())?;
                     sent.push(id);
+                }
+                if let Some(request) = request {
+                    store.record_workspace_task(room, request, &t.id)?;
                 }
                 created.push(t);
             }
@@ -165,7 +224,7 @@ impl Daemon {
             to: Some(to.clone()),
             ..Default::default()
         };
-        let tasks = self.assign_tasks(&me, &room_id(room), &[spec])?;
+        let tasks = self.assign_tasks(&me, &room_id(room), &[spec], None)?;
         Ok(format!("Assigned {} to {to}. Use crossthreads_handoff_result with this ID to receive the reply. If the specialist is offline, request an agent for this task.", tasks[0].id))
     }
 
@@ -410,7 +469,9 @@ fn worktree_dir(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
 
 /// A task id is `tk_` and hex: safe in a path and a branch name.
 fn valid_task_id(id: &str) -> bool {
-    id.len() <= 32 && id.starts_with("tk_") && id[3..].chars().all(|c| c.is_ascii_hexdigit())
+    (4..=32).contains(&id.len())
+        && id.starts_with("tk_")
+        && id[3..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 impl Daemon {
@@ -498,7 +559,19 @@ impl Daemon {
             let made = if have_branch {
                 git(&root, &["worktree", "add", &path_s, &branch])
             } else {
-                git(&root, &["worktree", "add", "-b", &branch, &path_s, "HEAD"])
+                // Use the same immutable commit for checkout and review, even when
+                // the original branch advances during worktree creation.
+                git(&root, &["rev-parse", "--verify", "HEAD^{commit}"]).and_then(|base| {
+                    git(&root, &["worktree", "add", "-b", &branch, &path_s, &base])?;
+                    git(
+                        &root,
+                        &[
+                            "update-ref",
+                            &format!("refs/crossthreads/bases/{id}"),
+                            &base,
+                        ],
+                    )
+                })
             };
             if let Err(e) = made {
                 return Ok(format!("Couldn't create the worktree: {e}"));

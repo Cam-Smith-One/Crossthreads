@@ -485,6 +485,63 @@ pub enum Request {
         #[serde(default = "default_room_wait")]
         timeout: u64,
     },
+    GrokBotRoom {
+        room: String,
+        enabled: Option<bool>,
+    },
+    GrokBotStatus,
+    GrokBotConfigure {
+        url: String,
+        bot: String,
+        token: Option<String>,
+    },
+    GrokBotAssign {
+        room: String,
+        id: String,
+        #[serde(default)]
+        retry: bool,
+        request_id: Option<String>,
+        source_task_id: Option<String>,
+    },
+    GrokBotPoll {
+        room: String,
+        id: String,
+    },
+    GrokBotSync,
+    /// Create an unassigned user task for this room.
+    WorkspaceTask {
+        room: String,
+        title: String,
+        #[serde(default)]
+        brief: String,
+        request_id: Option<String>,
+    },
+    WorkspaceAssign {
+        room: String,
+        id: String,
+        project: Option<String>,
+        owner: String,
+        request_id: String,
+    },
+    WorkspaceReview {
+        room: String,
+        id: String,
+        project: Option<String>,
+        reviewer: String,
+        expected_head: String,
+        expected_base: String,
+        request_id: String,
+    },
+    /// Inspect Git evidence for a room task, optionally preparing or revealing its worktree locally.
+    TaskChanges {
+        room: String,
+        id: String,
+        project: Option<String>,
+        #[serde(default)]
+        create: bool,
+        #[serde(default)]
+        open: bool,
+    },
     /// Give a task its own git branch (`ct/<task id>`) and worktree on this
     /// computer, or take the worktree away again (`remove`; the branch stays).
     RoomWorktree {
@@ -693,6 +750,10 @@ pub enum Request {
     /// Folders on this computer recent sessions ran in, newest first, for
     /// starting a thread.
     RecentFolders,
+    TaskGitEvidence {
+        project: String,
+        task_id: Option<String>,
+    },
     GitCheckouts {
         #[serde(default)]
         known: Vec<String>,
@@ -856,6 +917,9 @@ pub enum Response {
     GitHubRepositories {
         repositories: Vec<String>,
     },
+    TaskGitEvidence {
+        evidence: crate::task_git_evidence::Evidence,
+    },
     ProjectFolder {
         folder: Option<String>,
     },
@@ -865,6 +929,31 @@ pub enum Response {
         agent: String,
         message: String,
     },
+    WorkspaceTask {
+        task: ct_store::RoomTask,
+    },
+    GrokBotRoom {
+        room: String,
+        enabled: bool,
+        author: String,
+    },
+    GrokBotStatus {
+        url: String,
+        bot: String,
+        author: String,
+        ready: bool,
+        has_token: bool,
+    },
+    GrokBotJob {
+        id: String,
+        room: String,
+        status: String,
+        message: String,
+    },
+    GrokBotSync {
+        id: Option<String>,
+    },
+    TaskChanges(crate::rooms::crew::evidence::TaskChanges),
     Pong,
     Status {
         conversations: i64,

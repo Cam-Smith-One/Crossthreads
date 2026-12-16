@@ -4,8 +4,11 @@ export function parseRoomLink(hash: string) {
   const match = /^#\/rooms\/([^?]+)(?:\?(.*))?$/.exec(hash);
   if (!match) return null;
   try {
-    const voice = new URLSearchParams(match[2]).get("voice")?.trim() || "";
-    return { room: decodeURIComponent(match[1]), voice };
+    const params = new URLSearchParams(match[2]);
+    const voice = params.get("voice")?.trim() || "";
+    const task = params.get("task")?.trim();
+    const review = params.get("review")?.trim();
+    return { room: decodeURIComponent(match[1]), voice, ...(task ? { task } : {}), ...(review ? { review } : {}) };
   } catch {
     return null;
   }

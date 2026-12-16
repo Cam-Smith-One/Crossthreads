@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { Bell, BellRing, PhoneIncoming } from "lucide-react";
 import type { RoomView } from "@/api";
 import { friendlyAgentText, useProjectAgentName } from "@/lib/projectAgents";
+import { useReviewCalls } from "@/lib/reviewWatches";
+import { workspaceLink } from "@/lib/workspace";
 import { pendingCalls } from "@/lib/incomingCalls";
 import { Button } from "@/components/ui/button";
 
@@ -35,9 +37,10 @@ export function IncomingCalls({ rooms, canApprove, onAnswer }: {
   const [visible, setVisible] = useState(!document.hidden);
   const [quiet, setQuiet] = useState(false);
   const audio = useRef<AudioContext | null>(null);
+  const reviews = useReviewCalls(enabled && canApprove);
   const calls = useMemo(() => pendingCalls(rooms ?? []).filter(call => canApprove || !call.approval), [rooms, canApprove]);
   const [ringingKey, setRingingKey] = useState("");
-  const available = calls.filter(call => !handled.includes(call.key));
+  const available = [...calls,...reviews].filter(call => !handled.includes(call.key));
   const next = enabled && visible && !busy && !quiet
     ? available.find(call => call.key === ringingKey) ?? available[0]
     : undefined;
@@ -116,7 +119,7 @@ export function IncomingCalls({ rooms, canApprove, onAnswer }: {
     setHandled(keys);
     write(HANDLED, JSON.stringify(keys));
     setQuiet(true);
-    if (answer) onAnswer(next.room);
+    if (answer) { onAnswer(next.room); window.location.hash = workspaceLink(next.room,next.task); }
   }
 
   return <>
@@ -124,7 +127,7 @@ export function IncomingCalls({ rooms, canApprove, onAnswer }: {
       <Button size="sm" variant="outline" aria-pressed={enabled} onClick={toggle}>
         {enabled ? <BellRing /> : <Bell />} Agent calls {enabled ? "on" : "off"}
       </Button>
-      <span>{canApprove ? "Ring here for blockers and launch approvals." : "Ring here when a task is blocked."}</span>
+      <span>{canApprove ? "Ring here for blockers, launch approvals and watched PR checks." : "Ring here when a task is blocked."}</span>
     </div>
     {next && createPortal(<aside role="region" aria-label="Incoming agent call" className="fixed inset-x-3 bottom-20 z-50 mx-auto max-w-sm rounded-xl border border-primary/40 bg-background p-4 shadow-2xl md:inset-x-auto md:bottom-6 md:right-6">
       <div aria-live="polite" aria-atomic="true">
@@ -135,7 +138,7 @@ export function IncomingCalls({ rooms, canApprove, onAnswer }: {
         <p className="mt-1 line-clamp-3 break-words text-sm text-muted-foreground">{friendlyAgentText(next.reason, label)}</p>
       </div>
       <div className="mt-4 flex gap-2">
-        <Button size="sm" onClick={() => finish(true)}>Open room</Button>
+        <Button size="sm" onClick={() => finish(true)}>Open workspace</Button>
         <Button size="sm" variant="outline" onClick={() => finish(false)}>Dismiss</Button>
       </div>
     </aside>, document.body)}

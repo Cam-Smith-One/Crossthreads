@@ -7,11 +7,13 @@ import { getRoomMessages, getRooms, type RoomMessage, type RoomView } from "@/ap
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { friendlyAgentText, projectAgentName, useProjectAgentName } from "@/lib/projectAgents";
+import { referencesTask, reviewAttachment, taskRoomLink } from "@/lib/reviewConversation";
 import { parseRoomLink } from "@/lib/roomVoice";
 import { RoomComposer } from "@/components/RoomComposer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandLine, Dot, PageHeader } from "@/components/common";
 import { IncomingCalls } from "@/components/IncomingCalls";
+import { GrokBot } from "@/components/GrokBot";
 import { CrewBoard } from "@/components/CrewBoard";
 import { cn } from "@/lib/utils";
 
@@ -203,13 +205,21 @@ export function RoomsPage({
   }} />;
   if (!open) return <div>{incoming}</div>;
 
+  const roomLink = linkedVoice?.room === current?.room ? linkedVoice : null;
+  const taskId = roomLink?.task || "";
+  const task = current?.tasks?.find(t => t.id === taskId);
+  const reviewKey = roomLink?.review || "";
+  const review = current && task && reviewKey ? reviewAttachment(reviewKey,current.room,taskId) : undefined;
+  const unavailable = Boolean((taskId && !task) || (reviewKey && !review));
+  const context = task ? { taskId, taskTitle: task.title, branch: review?.branch || task.branch || "", commit: review?.commit || "", review, reviewKey } : undefined;
+  const timeline = taskId ? messages.filter(m => referencesTask(m.text, taskId)) : messages;
   const listening = current?.agents.filter((a) => a.listening) ?? [];
 
   return (
     <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5">
       <PageHeader
-        title="Rooms"
-        description="Talk to the agents working on a repository and see what each one brings back."
+        title={task ? task.title : "Rooms"}
+        description={task ? "Task conversation in " + (current?.label || "this project") : "Talk to the agents working on a repository and see what each one brings back."}
       />
 
       {incoming}
@@ -238,7 +248,7 @@ export function RoomsPage({
           </div>
         </div>
       ) : (
-        <div className="grid min-h-[32rem] flex-1 gap-4 md:h-[calc(100vh-13rem)] md:grid-cols-[16rem_1fr]">
+        <div className={cn("grid min-h-[32rem] flex-1 gap-4 md:grid-cols-[16rem_1fr]", !taskId && "md:h-[calc(100vh-13rem)]")}>
           {/* Room list */}
           <nav
             aria-label="Rooms"
@@ -315,7 +325,7 @@ export function RoomsPage({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {current.agents.map((a) => (
                         <span
-                          key={label(a.name)}
+                          key={a.name}
                           className={cn(
                             "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs",
                             a.listening ? "border-success/40 bg-success/10" : "text-muted-foreground",
@@ -342,12 +352,19 @@ export function RoomsPage({
                       ))}
                     </div>
                   )}
-                  <div className="max-h-[25vh] overflow-y-auto scrollbar-thin">
+                  {taskId && <nav aria-label="Task workspace" className="flex flex-wrap items-center gap-2 text-xs">
+                    <a className="font-medium text-primary underline" href={"#/rooms/" + encodeURIComponent(current.room)}>Full room</a>
+                    <span aria-hidden="true">/</span><span>{task?.title || taskId}</span>
+                  </nav>}
+                  <div className={cn("overflow-y-auto scrollbar-thin", !taskId && "max-h-[25vh]")}>
+                  {canManageCrew && <GrokBot key={current.room} room={current.room} tasks={current.tasks} selectedTask={taskId} onChanged={() => refresh().catch(() => setRoomsError(true))} />}
                   <CrewBoard
                     room={current.room}
                     tasks={current.tasks ?? []}
                     asksHere={canManageCrew ? current.asks_here : []}
                     agents={current.agents.map((a) => a.name)}
+                    selectedTaskId={taskId || undefined}
+                    canInspect={canManageCrew}
                     canEdit={canManageCrew}
                     onChanged={() => refresh().catch(() => setRoomsError(true))}
                     onError={onError}
@@ -362,9 +379,9 @@ export function RoomsPage({
                     const el = e.currentTarget;
                     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
                   }}
-                  className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 scrollbar-thin"
+                  className={cn("min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 scrollbar-thin", taskId && "min-h-36 max-h-[52vh]")}
                 >
-                  {loadingMsgs && messages.length === 0 && (
+                  {loadingMsgs && timeline.length === 0 && (
                     <div className="space-y-3">
                       <Skeleton className="h-14 w-3/4" />
                       <Skeleton className="ml-auto h-10 w-1/2" />
@@ -372,9 +389,9 @@ export function RoomsPage({
                     </div>
                   )}
                   {messagesError && <p role="status" className="text-sm text-muted-foreground">Reconnecting to the conversation…</p>}
-                  {!messagesError && !loadingMsgs && messages.length === 0 && (
+                  {!messagesError && !loadingMsgs && timeline.length === 0 && (
                     <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[13px] text-muted-foreground">
-                      {listening.length > 0 ? (
+                      {taskId ? <p>Messages mentioning <code>{taskId}</code> appear here.</p> : listening.length > 0 ? (
                         <>
                           <Ear className="size-6 text-success" />
                           <p>
@@ -391,8 +408,8 @@ export function RoomsPage({
                       )}
                     </div>
                   )}
-                  {messages.map((m, i) => {
-                    const prev = messages[i - 1];
+                  {timeline.map((m, i) => {
+                    const prev = timeline[i - 1];
                     const newDay = !prev || new Date(prev.ts * 1000).toDateString() !== new Date(m.ts * 1000).toDateString();
                     const grouped = !newDay && prev && prev.author === m.author && prev.human === m.human && prev.to === m.to && m.ts - prev.ts < 120;
                     const done = !m.human && /^\s*done/i.test(m.text);
@@ -445,8 +462,12 @@ export function RoomsPage({
                   })}
                 </div>
 
-                {canPost ? (
-                  <RoomComposer canUseModels={canManageCrew} key={current.room} requestedVoice={linkedVoice?.room === current.room ? linkedVoice.voice : ""} room={current} messages={messages} loading={loadingMsgs}
+                {unavailable ? <div role="status" className="space-y-2 border-t p-3 text-sm">
+                  <p>{!task ? "This task is unavailable in this room." : "This review attachment is unavailable in this tab. Reopen it from the task inspector."}</p>
+                  <a className="text-primary underline" href={task ? taskRoomLink(current.room,taskId) : "#/rooms/" + encodeURIComponent(current.room)}>{task ? "Open task conversation" : "Open full room"}</a>
+                </div> : canPost ? (
+                  <RoomComposer canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey])} context={context} defaultRecipient={task?.owner || task?.created_by}
+                    requestedVoice={review?.reviewer || roomLink?.voice || ""} room={current} messages={timeline} loading={loadingMsgs}
                     onSent={() => { stick.current = true; refreshMessages.current?.(); }} onError={onError} />
                 ) : (
                   <p className="flex items-center gap-2 border-t bg-muted/30 px-4 py-3 text-[13px] text-muted-foreground">

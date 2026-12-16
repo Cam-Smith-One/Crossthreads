@@ -21,6 +21,7 @@ pub mod federation;
 pub mod fluency;
 mod git_projects;
 pub mod glance;
+mod grok_bot;
 mod http;
 pub mod insights;
 pub mod launch;
@@ -38,6 +39,7 @@ pub mod schedule;
 pub mod setup;
 mod shared;
 mod standing;
+pub mod task_git_evidence;
 pub mod weekly;
 mod work;
 pub use ct_store::{
@@ -74,6 +76,7 @@ pub struct Daemon {
     rooms: Arc<rooms::RoomHub>,
     local_socket: Arc<std::sync::OnceLock<std::net::SocketAddr>>,
     crew_launches: Arc<Mutex<launch::CrewLaunches>>,
+    bot_request: Arc<Mutex<()>>,
     provider_turn: Arc<Mutex<()>>,
     /// Agent messages allowed per room exchange; 0 = no cap.
     room_turn_cap: i64,
@@ -114,6 +117,7 @@ impl Daemon {
             rooms: Arc::new(rooms::RoomHub::default()),
             local_socket: Default::default(),
             crew_launches: Default::default(),
+            bot_request: Default::default(),
             provider_turn: Default::default(),
             room_turn_cap: 0,
             phone: Arc::new(phone::PhoneAccess::load(None)),
@@ -597,6 +601,78 @@ impl Daemon {
                 text_or_err(self.room_gather(&me, &room, timeout))
             }
             Request::RoomTasks { room } => text_or_err(self.room_board(&room)),
+            Request::GrokBotRoom { room, enabled } => {
+                self.grok_room(&room, enabled).unwrap_or_else(err)
+            }
+            Request::GrokBotStatus => self.grok_status().unwrap_or_else(err),
+            Request::GrokBotConfigure { url, bot, token } => self
+                .grok_configure(&url, &bot, token.as_deref())
+                .unwrap_or_else(err),
+            Request::GrokBotAssign {
+                room,
+                id,
+                retry,
+                request_id,
+                source_task_id,
+            } => self
+                .grok_job(
+                    &room,
+                    &id,
+                    true,
+                    retry,
+                    request_id.as_deref(),
+                    source_task_id.as_deref(),
+                )
+                .unwrap_or_else(err),
+            Request::GrokBotPoll { room, id } => self
+                .grok_job(&room, &id, false, false, None, None)
+                .unwrap_or_else(err),
+            Request::GrokBotSync => self.grok_sync().unwrap_or_else(err),
+            Request::WorkspaceTask {
+                room,
+                title,
+                brief,
+                request_id,
+            } => self
+                .workspace_task(&room, &title, &brief, request_id.as_deref())
+                .unwrap_or_else(err),
+            Request::WorkspaceAssign {
+                room,
+                id,
+                project,
+                owner,
+                request_id,
+            } => self
+                .assign_workspace(&room, &id, project.as_deref(), &owner, &request_id)
+                .unwrap_or_else(err),
+            Request::WorkspaceReview {
+                room,
+                id,
+                project,
+                reviewer,
+                expected_head,
+                expected_base,
+                request_id,
+            } => self
+                .request_workspace_review(
+                    &room,
+                    &id,
+                    project.as_deref(),
+                    &reviewer,
+                    &expected_head,
+                    &expected_base,
+                    &request_id,
+                )
+                .unwrap_or_else(err),
+            Request::TaskChanges {
+                room,
+                id,
+                project,
+                create,
+                open,
+            } => self
+                .task_changes(&room, &id, project.as_deref(), create, open)
+                .unwrap_or_else(err),
             Request::RoomWorktree {
                 me,
                 room,
@@ -774,6 +850,9 @@ impl Daemon {
                 tool,
             } => self
                 .move_thread(&id, device.as_deref(), to.as_deref(), tool.as_deref())
+                .unwrap_or_else(err),
+            Request::TaskGitEvidence { project, task_id } => self
+                .task_git_evidence(&project, task_id.as_deref())
                 .unwrap_or_else(err),
             Request::GitCheckouts { known } => self.git_checkouts(&known).unwrap_or_else(err),
             Request::GitHubRepositories { page } => {

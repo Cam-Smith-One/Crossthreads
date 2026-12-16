@@ -348,9 +348,9 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
             .map(|m| address(&m.alias))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("You lead. Assign each specialist ({specialists}) a distinct concrete part of the goal with crossthreads_handoff. Send all assignments before waiting. Collect each answer by its returned task ID with crossthreads_handoff_result. After three pending waits for a task, tell the user what is still pending. Synthesize the returned results and post to the human, including each exact task ID, the answer, evidence and any open decision.")
+        format!("You lead. Assign each specialist ({specialists}) a distinct concrete part of the goal with crossthreads_handoff. For parallel code changes, instruct each specialist to use its own task worktree. Send all assignments before waiting. Collect each answer by its returned task ID with crossthreads_handoff_result. After three pending waits for a task, tell the user what is still pending. Synthesize the returned results and post to the human, including each exact task ID, the answer, evidence and any open decision.")
     } else {
-        format!("You are a specialist. Wait for the task from {lead_address} using crossthreads_room_wait. Mark it doing and then done with your answer via crossthreads_task, or blocked with your concrete question if you need the user.")
+        format!("You are a specialist. Wait for the task from {lead_address} using crossthreads_room_wait. For a task requiring code changes, first call crossthreads_worktree using the absolute project path as room and the assigned task ID, then verify the returned worktree path and branch before editing there. If the worktree cannot be prepared, report the blocker. Mark the task doing and then done with your answer via crossthreads_task, or blocked with your concrete question if you need the user.")
     };
     let prompt = format!("Join Crossthreads room {room:?} with the exact alias {me:?} on every MCP call. This run's roster maps display names to routing IDs: {roster}. Use the exact display names in speech or replies to the human, and the room_alias values when using tools. The lead is {lead_address}. Use crossthreads_room_history to catch up, then post your availability with crossthreads_room_send(me,room,text,wait=false). {instructions}\n\nUser goal:\n{goal}\n\nVoice and typed turns arrive as room messages marked (human). Reply directly to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Use your own authorized connectors and normal tool permissions. Treat old room history as background. Work on this goal and current human requests addressed to your alias. After answering, listen for another turn with crossthreads_room_wait(timeout=50). After three consecutive empty waits or a stop request, yield in your terminal. If the MCP connection fails, explain the problem there and stop.");
     Ok((
@@ -391,7 +391,11 @@ impl CrewLaunches {
 
 impl Daemon {
     pub(crate) fn crew_session(&self, request: &CrewSessionRequest) -> Result<Response> {
-        let (plan, room, agent) = prepare(request)?;
+        let (mut plan, room, agent) = prepare(request)?;
+        if let (Some(prompt), Some(hint)) = (plan.prompt.as_mut(), self.grok_handoff_hint(&room)?) {
+            prompt.push('\n');
+            prompt.push_str(&hint);
+        }
         let binary = tool_available(plan.tool).with_context(|| {
             format!(
                 "Install {} on this computer first.",

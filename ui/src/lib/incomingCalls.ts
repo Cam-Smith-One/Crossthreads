@@ -8,6 +8,7 @@ export function pendingCalls(rooms: RoomView[]) {
     return [{
       key: JSON.stringify([room.room, task.id, approval ? "launch" : "blocked", task.updated]),
       room: room.room,
+      task: task.id,
       label: room.label || room.room,
       caller,
       title: task.title,

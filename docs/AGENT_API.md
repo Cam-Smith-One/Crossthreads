@@ -676,3 +676,13 @@ machines. Each participant uses its provider’s terminal sign-in and project
 trust controls. Remove the registration from the project with
 `gemini mcp remove --scope project crossthreads_crew`.
 [Gemini CLI MCP configuration](https://geminicli.com/docs/tools/mcp-server/)
+
+## Workspaces and review decisions
+
+On the authenticated desktop RPC surface, `workspace_task` creates an unassigned task from `room`, `title`, `brief` and a caller-generated `request_id`. Replaying the same input returns the original task. `task_changes` takes the task's `room`, `id` and optional local `project` path. It returns the actual branch, head, baseline, dirty state, files and bounded patch. Pass `create:true` to prepare the task worktree or `open:true` to reveal it. `workspace_assign` takes the same room, task and project plus `owner` and `request_id`. The owner change and addressed assignment are written together. Agents use the task checkout in the assignment and report completion with the existing task tools.
+
+For a committed revision, `workspace_review` additionally requires `reviewer`, `expected_head`, `expected_base` and `request_id`. The daemon checks the task worktree and stores the request before sending it to the reviewer. The reviewer posts a room message to `human` with the exact decision line in the request. Crossthreads records the first matching decision from that room alias for that review ID, commit and task. The review remains attached to that commit after the branch advances. Agent names are identities within a room. Repository-host policies control protected merges and releases.
+
+## Grok Bot routines
+
+Grok Bot uses a separate routine relay. Configure the relay on the local desktop and enable automatic routing in each room where the named Bot should receive new assignments. For example, a lead can address `crossthreads_handoff` to `grok-bot/reviewer` and retrieve its response using the task ID. The bot receives the task title and brief, including any context explicitly attached to the brief. Incoming results are reconciled by the running desktop daemon. Manual dispatch and retry are available from the room. [Relay setup and HTTP contract](../services/grokbot-relay/README.md)

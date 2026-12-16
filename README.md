@@ -42,6 +42,16 @@ Everything runs on your machines. There's no account, no telemetry and no hosted
 >
 > **What's running right now, what needs me, and where did I leave the rate limiter?** One board, also on your phone.
 
+## Review a change across agents
+
+Expand a project in the sidebar to open its task workspaces. In a project room, **New workspace** creates an unassigned task. Open **Review handoff**, create a working copy, select an agent and send the assignment. Parallel tasks each receive their own branch and checkout.
+
+The review panel shows the task result, starting and current commits, changed files, and a bounded patch. If GitHub has a PR for that branch, it shows checks and review comments with the remote head SHA. Choose a comment or attach a diff excerpt, select a named agent, and open the composer. You can inspect the context before sending a typed or spoken message.
+
+For a clean committed change, **Request commit review** asks the selected native agent for an explicit decision. Crossthreads records the reviewer’s room alias, task owner at request time, base, head and decision. A subsequent edit marks the decision as applying to an earlier revision. These are coordination records from the room. Merging, protected-branch approvals and release permissions belong to your repository host. **Agent calls** can notify you about failed checks or requested changes on PRs you choose to watch while Project Desk is open.
+
+**Grok Build** runs the local coding CLI. **Grok Bot** connects a named persistent Bot through its routine webhook. A separate relay dispatches tasks, accepts task-specific answers and holds them until Project Desk reconnects. Set up the relay and Bot routine before connecting it to a room. Enabling automatic routing in that room lets a lead assign new tasks directly to the Bot. The running desktop daemon collects results even with the browser closed. [Grok Bot relay setup](services/grokbot-relay/README.md)
+
 ## Working with a lead agent
 
 Open **Home → Connect a project**. Choose an existing checkout, browse repositories accessible to your signed-in GitHub CLI, clone a Git URL, or enter a local folder. Cloning creates a checkout under the parent folder you choose.

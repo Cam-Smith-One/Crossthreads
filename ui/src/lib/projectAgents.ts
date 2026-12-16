@@ -48,6 +48,7 @@ function fromNames(names: ProjectAgentNames, alias: string, fallback?: string): 
   const id = alias.toLowerCase();
   const saved = (key: string) => Object.prototype.hasOwnProperty.call(names, key) ? names[key] : "";
   if (saved(id)) return saved(id);
+  if (id.startsWith("grok-bot/")) return fallback || alias.slice("grok-bot/".length).split("@")[0];
   if (id.startsWith("provider/")) return fallback || alias.split("/").slice(2).join("/");
   const [handle] = id.split("@");
   if (saved(handle)) return saved(handle);
@@ -77,7 +78,7 @@ export function useProjectAgentName(room: string) {
 
 /** Render machine addresses in prose without modifying the stored transcript. */
 export function friendlyAgentText(text: string, label: (alias: string) => string) {
-  return text.replace(/\b[a-z][\w-]{0,31}-[a-f\d]{8,32}(?:@[\w.-]+)?\b|\bprovider\/[\w.-]+\/[\w/@:+.-]*[\w]/gi, alias => label(alias));
+  return text.replace(/\b[a-z][\w-]{0,31}-[a-f\d]{8,32}(?:@[\w.-]+)?\b|\bgrok-bot\/[\w-]+|\bprovider\/[\w.-]+\/[\w/@:+.-]*[\w]/gi, alias => label(alias));
 }
 export function spokenAgentText(text: string, label: (alias: string) => string) {
   return friendlyAgentText(text, label).replace(/\btk_[\da-z]+\b/gi, "the task");

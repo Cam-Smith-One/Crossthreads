@@ -235,7 +235,7 @@ impl Daemon {
                     .map(|(name, seen)| format!("{name} last spoke {}s ago", (t - seen).max(0))),
             )
             .collect();
-        Ok(format!(
+        let mut description = format!(
             "Room '{}'. Agents: {}.",
             room_label(room),
             if others.is_empty() {
@@ -243,7 +243,12 @@ impl Daemon {
             } else {
                 others.join(", ")
             }
-        ))
+        );
+        if let Some(hint) = self.grok_handoff_hint(room)? {
+            description.push(' ');
+            description.push_str(&hint);
+        }
+        Ok(description)
     }
 
     /// Block until `me` has unread messages in `room` or `timeout` seconds

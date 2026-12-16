@@ -1174,3 +1174,111 @@ export const gitHubRepositories = (page: number) =>
   rpc<{ repositories: string[] }>({ op: "github_repositories", page });
 export const cloneGitRepository = (url: string, parent: string) =>
   rpc<{ folder: string }>({ op: "git_clone", url, parent });
+
+export interface WorkspaceReview {
+  id: string;
+  head: string;
+  base: string;
+  reviewer: string;
+  assignee: string;
+  state: "requested" | "approved" | "changes_requested";
+  response?: string | null;
+}
+
+export function assignWorkspace(room: string, task: string, project: string, owner: string, requestId: string) {
+  return rpc<TaskChanges>({op:"workspace_assign",room,id:task,project,owner,request_id:requestId});
+}
+
+export function requestWorkspaceReview(room: string, task: string, project: string, reviewer: string, head: string, base: string, requestId: string) {
+  return rpc<TaskChanges>({op:"workspace_review",room,id:task,project,reviewer,expected_head:head,expected_base:base,request_id:requestId});
+}
+export interface TaskChanges {
+  dirty: boolean;
+  commit_author?: string;
+  reviews: WorkspaceReview[];
+  room: string;
+  task: RoomTask;
+  project: string | null;
+  worktree: string | null;
+  branch: string | null;
+  head: string | null;
+  base: string | null;
+  base_source: string | null;
+  files: string[];
+  diff: string;
+  truncated: boolean;
+}
+
+export function getTaskChanges(room: string, id: string, options: {project?: string; create?: boolean; open?: boolean} = {}) {
+  return rpc<TaskChanges>({op: "task_changes", room, id, ...options});
+}
+
+export function createWorkspaceTask(room: string, title: string, brief: string, requestId: string) {
+  return rpc<{task: RoomTask}>({op: "workspace_task", room, title, brief, request_id: requestId});
+}
+
+export interface TaskReviewComment {
+  id: string;
+  author: string;
+  body: string;
+  path: string | null;
+  line: number | null;
+  url: string;
+  kind: "inline" | "review" | "conversation";
+  outdated: boolean;
+}
+export interface TaskPullRequest {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  draft: boolean;
+  head_sha: string;
+  head_branch: string;
+  stale: boolean;
+  review_decision: string;
+  checks: { name: string; state: "passed" | "failed" | "pending" | "skipped" | "neutral"; url: string }[];
+  comments: TaskReviewComment[];
+}
+export interface TaskGitEvidence {
+  branch: string;
+  commit: string;
+  status: "ready" | "no_pr" | "no_git" | "no_gh" | "unavailable" | "detached";
+  message: string;
+  pr: TaskPullRequest | null;
+}
+export async function getTaskGitEvidence(project: string, taskId?: string): Promise<TaskGitEvidence> {
+  const result = await rpc<{ evidence: TaskGitEvidence }>({ op: "task_git_evidence", project, task_id: taskId });
+  return result.evidence;
+}
+
+export interface GrokBotConnection {
+  url: string;
+  bot: string;
+  author: string;
+  ready: boolean;
+  has_token: boolean;
+}
+export interface GrokBotJob {
+  id: string;
+  room: string;
+  status: "pending" | "done" | "failed" | "unconfirmed" | "unassigned";
+  message: string;
+}
+// The daemon holds one relay operation at a time. Sequence commands from this
+// desktop so its status checks cannot race an explicit dispatch.
+let grokOperations: Promise<void> = Promise.resolve();
+function grokRpc<T>(body: unknown): Promise<T> {
+  const next = grokOperations.then(() => rpc<T>(body));
+  grokOperations = next.then(() => {}, () => {});
+  return next;
+}
+export const getGrokBot = () => rpc<GrokBotConnection>({op: "grok_bot_status"});
+export const configureGrokBot = (url: string, bot: string, token?: string) =>
+  grokRpc<GrokBotConnection>({op: "grok_bot_configure", url, bot, token});
+export const assignGrokBot = (room: string, id: string, options?: {retry?: boolean; request_id?: string; source_task_id?: string}) =>
+  grokRpc<GrokBotJob>({op: "grok_bot_assign", room, id, ...options});
+export const pollGrokBot = (room: string, id: string) => grokRpc<GrokBotJob>({op: "grok_bot_poll", room, id});
+
+export const grokBotRoom = (room: string, enabled?: boolean) =>
+  grokRpc<{room: string; enabled: boolean; author: string}>({op: "grok_bot_room", room, enabled});

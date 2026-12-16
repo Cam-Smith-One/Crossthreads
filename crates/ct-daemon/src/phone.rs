@@ -452,6 +452,19 @@ mod tests {
         phone.can_post = true;
         assert!(allowed(&post, &phone).is_ok());
         assert!(allowed(&Request::Reindex, &phone).is_err());
+        assert!(allowed(&Request::GrokBotStatus, &phone).is_err());
+        assert!(allowed(&Request::GrokBotSync, &phone).is_err());
+        assert!(allowed(
+            &Request::GrokBotAssign {
+                room: "r".into(),
+                id: "tk_1".into(),
+                retry: false,
+                request_id: None,
+                source_task_id: None
+            },
+            &phone
+        )
+        .is_err());
         assert!(allowed(
             &Request::RoomLaunch {
                 id: "tk_1".into(),
@@ -487,6 +500,10 @@ mod tests {
             assert!(!req.is_peer_request());
         }
         for req in [
+            Request::TaskGitEvidence {
+                project: "/tmp/project".into(),
+                task_id: None,
+            },
             Request::GitCheckouts { known: vec![] },
             Request::GitHubRepositories { page: None },
             Request::GitClone {

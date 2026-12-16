@@ -2879,6 +2879,55 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
     }));
     assert!(bad.starts_with("Error"), "{bad}");
 
+    let inspect = |create| Request::TaskChanges {
+        project: Some(room.clone()),
+        room: ct_daemon::rooms::room_id(&room),
+        id: id.clone(),
+        create,
+        open: false,
+    };
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("feature.txt"), "committed implementation\n").unwrap();
+    git(&path, &["add", "feature.txt"]);
+    git(
+        &path,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "Implement",
+        ],
+    );
+    std::fs::write(
+        path.join("feature.txt"),
+        "implementation plus working changes\n",
+    )
+    .unwrap();
+    std::fs::write(path.join("notes.txt"), "untracked private draft").unwrap();
+    let Response::TaskChanges(changes) = d.handle(inspect(false)) else {
+        panic!("expected Git evidence");
+    };
+    assert_eq!(changes.base.as_deref(), Some(base.as_str()));
+    assert_eq!(changes.base_source.as_deref(), Some("worktree_creation"));
+    assert_eq!(changes.branch.as_deref(), Some(branch.as_str()));
+    assert_ne!(changes.head, changes.base);
+    assert_eq!(changes.files, ["feature.txt", "notes.txt"]);
+    assert!(changes
+        .diff
+        .contains("+implementation plus working changes"));
+    assert!(!changes.truncated && !changes.diff.contains("untracked private draft"));
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    std::fs::write(path.join("feature.txt"), "abc".repeat(50_000)).unwrap();
+    let Response::TaskChanges(changes) = d.handle(inspect(false)) else {
+        panic!("expected bounded evidence");
+    };
+    assert!(changes.truncated && changes.diff.len() <= 96 * 1024);
+    std::fs::remove_file(path.join("notes.txt")).unwrap();
+    git(&path, &["restore", "feature.txt"]);
+
     // Removing takes the folder away but keeps the branch for merging.
     let gone = text_of(d.handle(Request::RoomWorktree {
         me: "codex".into(),
@@ -2943,4 +2992,46 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
         device: Some("stranger".into()),
     }))
     .starts_with("Error"));
+    let create_task = |title: &str| Request::WorkspaceTask {
+        room: room.clone(),
+        title: title.into(),
+        brief: "Check release notes".into(),
+        request_id: Some("stable-1".into()),
+    };
+    let Response::WorkspaceTask { task } = d.handle(create_task("Inspect release")) else {
+        panic!("expected new task");
+    };
+    assert_eq!(task.owner, "");
+    let Response::WorkspaceTask { task: same } = d.handle(create_task("Inspect release")) else {
+        panic!("expected receipt");
+    };
+    assert_eq!(task.id, same.id);
+    assert!(matches!(
+        d.handle(create_task("Different")),
+        Response::Error { .. }
+    ));
+    let inspect = |create: bool, supplied: &str| Request::TaskChanges {
+        room: ct_daemon::rooms::room_id(&room),
+        id: task.id.clone(),
+        project: Some(supplied.into()),
+        create,
+        open: false,
+    };
+    let Response::TaskChanges(empty) = d.handle(inspect(false, &room)) else {
+        panic!("expected task metadata");
+    };
+    assert!(empty.worktree.is_none() && empty.diff.is_empty() && empty.files.is_empty());
+    assert_eq!(empty.task.id, task.id);
+    let Response::TaskChanges(new_tree) = d.handle(inspect(true, &room)) else {
+        panic!("expected prepared worktree");
+    };
+    assert!(new_tree.worktree.is_some());
+    assert_eq!(new_tree.head, new_tree.base);
+    let other = tmp.path().join("unrelated");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    assert!(matches!(
+        d.handle(inspect(false, other.to_str().unwrap())),
+        Response::Error { .. }
+    ));
 }

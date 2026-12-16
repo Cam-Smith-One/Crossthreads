@@ -31,7 +31,7 @@ impl Daemon {
     }
 }
 
-fn github_cli() -> &'static str {
+pub(crate) fn github_cli() -> &'static str {
     if cfg!(target_os = "macos") {
         ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
             .into_iter()
@@ -81,7 +81,7 @@ pub(crate) fn github_repositories(page: u32) -> Result<Response> {
     })
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
         && !name.ends_with('.')

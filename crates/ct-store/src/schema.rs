@@ -5,7 +5,7 @@
 //! store to back up, sync, or purge.
 
 /// Bumped when the schema changes; the store refuses to open a newer version.
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// Executed once on open. Idempotent (`IF NOT EXISTS`); FTS5 stays in sync with
 /// `messages` via triggers so callers only ever touch the base table.
@@ -190,6 +190,65 @@ CREATE TABLE IF NOT EXISTS room_provider_config (
     model TEXT NOT NULL,
     base_url TEXT NOT NULL,
     stored_key INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS grok_room_routing (
+    room TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    enabled_at INTEGER NOT NULL,
+    existing_tasks INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grok_payloads (
+    remote_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    brief TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grok_jobs (
+    task TEXT PRIMARY KEY,
+    room TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT NOT NULL,
+    source_task TEXT NOT NULL,
+    retry_request TEXT NOT NULL,
+    polled INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS grok_pending ON grok_jobs(status, polled);
+CREATE TABLE IF NOT EXISTS workspace_reviews (
+    id TEXT PRIMARY KEY,
+    room TEXT NOT NULL,
+    task TEXT NOT NULL,
+    head TEXT NOT NULL,
+    base TEXT NOT NULL,
+    reviewer TEXT NOT NULL,
+    assignee TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'requested',
+    answered INTEGER,
+    response TEXT,
+    request_id TEXT NOT NULL,
+    UNIQUE(room,request_id)
+);
+CREATE INDEX IF NOT EXISTS workspace_reviews_task ON workspace_reviews(room,task);
+CREATE INDEX IF NOT EXISTS workspace_reviews_pending ON workspace_reviews(room,reviewer) WHERE state='requested';
+CREATE TRIGGER IF NOT EXISTS workspace_review_answer AFTER INSERT ON room_messages
+WHEN NEW.human=0 AND NEW.recipient IN ('human','you')
+AND (NEW.text LIKE 'APPROVE rv_%' OR NEW.text LIKE 'REQUEST_CHANGES rv_%')
+BEGIN
+  UPDATE workspace_reviews
+     SET state=CASE WHEN substr(NEW.text,1,8)='APPROVE ' THEN 'approved' ELSE 'changes_requested' END,
+         answered=NEW.ts, response=substr(NEW.text,1,8000)
+   WHERE state='requested' AND room=NEW.room
+     AND reviewer=CASE WHEN COALESCE(NEW.device,'')='' THEN NEW.author ELSE NEW.author||'@'||NEW.device END
+     AND trim(substr(NEW.text,1,instr(NEW.text||char(10),char(10))-1),char(13)) IN
+        ('APPROVE '||id||' '||head||' '||task, 'REQUEST_CHANGES '||id||' '||head||' '||task);
+END;
+CREATE TABLE IF NOT EXISTS workspace_task_receipts (
+    room TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    PRIMARY KEY (room, request_id)
 );
 CREATE TABLE IF NOT EXISTS room_provider_turns (
     request_id TEXT PRIMARY KEY,

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea, Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
+import { GrokBot } from "./GrokBot";
 import { ModelParticipant } from "./ModelParticipant";
 import { ProjectCrew } from "./ProjectCrew";
 import "./agent-desk.css";
@@ -134,6 +135,7 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
     <div className="desk-actions">
       {canLaunch && <ProjectCrew />}
       {canLaunch && <ModelParticipant />}
+      {canLaunch && <GrokBot />}
       {canPost && <BriefComposer rooms={rooms ?? []} onError={onError} />}
       <Button asChild variant="outline" className="desk-room"><a href={roomUrl}><Headphones /> {first ? "Join live room" : "Open agent rooms"}</a></Button>
     </div>
