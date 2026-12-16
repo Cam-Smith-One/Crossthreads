@@ -742,6 +742,13 @@ pub enum Request {
     /// Check or open one member of an interactive local crew.
     CrewSession(CrewSessionRequest),
     StartFactoryRun(FactoryRequest),
+    FactoryRuns {
+        room: String,
+    },
+    ResumeFactoryRun {
+        room: String,
+        id: String,
+    },
     FactoryCheckouts {
         room: String,
         project: String,
@@ -953,6 +960,9 @@ pub enum Response {
     },
     FactoryCheckouts {
         checkouts: Vec<crate::factory::FactoryCheckout>,
+    },
+    FactoryRuns {
+        runs: Vec<crate::factory::FactorySummary>,
     },
     FactoryRun {
         id: String,

@@ -843,6 +843,10 @@ impl Daemon {
             Request::FactoryCheckouts { room, project } => {
                 self.factory_checkouts(&room, &project).unwrap_or_else(err)
             }
+            Request::FactoryRuns { room } => self.factory_runs(&room).unwrap_or_else(err),
+            Request::ResumeFactoryRun { room, id } => {
+                self.resume_factory(&room, &id).unwrap_or_else(err)
+            }
             Request::StartFactoryRun(request) => self.start_factory(request).unwrap_or_else(err),
             Request::CrewSession(request) => self.crew_session(&request).unwrap_or_else(err),
             Request::ThreadContinue {

@@ -1306,3 +1306,12 @@ export function startFactoryRun(request: FactoryBrief) {
 
 export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
 export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
+
+export interface FactoryRunSummary {
+  id:string;
+  task?:string|null;
+  status:"running"|"stopped"|"finished";
+  brief:string;
+}
+export const factoryRuns = (room:string) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room});
+export const resumeFactoryRun = (room:string,id:string) => rpc<{id:string}>({op:"resume_factory_run",room,id});

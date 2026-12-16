@@ -97,6 +97,111 @@ pub struct FactoryCheckout {
     head: String,
 }
 
+fn install_runner(dir: &Path) -> Result<()> {
+    for (name, contents) in [
+        (
+            "factory-run.py",
+            include_str!("../../../scripts/factory-run.py"),
+        ),
+        (
+            "factory-tools.py",
+            include_str!("../../../scripts/factory-tools.py"),
+        ),
+        (
+            "publish-reviewed-draft.py",
+            include_str!("../../../scripts/publish-reviewed-draft.py"),
+        ),
+    ] {
+        local_auth::write_private(&dir.join(name), contents.as_bytes())?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct FactorySummary {
+    id: String,
+    task: Option<String>,
+    status: String,
+    brief: String,
+}
+
+fn run_root() -> Result<PathBuf> {
+    let key = fs::canonicalize(local_auth::key_path())?;
+    Ok(key
+        .parent()
+        .context("Missing desktop profile.")?
+        .join("factory-runs"))
+}
+
+fn runner_alive(pid: u32, dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout).contains(dir.to_string_lossy().as_ref())
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
+    }
+}
+
+fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
+    let state = fs::read(dir.join("state/state.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
+        .unwrap_or_default();
+    let status = if state["finished"].as_bool() == Some(true) {
+        "finished"
+    } else if dir.join("stopped").is_file() {
+        "stopped"
+    } else if let Some(pid) = fs::read_to_string(dir.join("pid"))
+        .ok()
+        .and_then(|t| t.parse::<u32>().ok())
+    {
+        if runner_alive(pid, dir) {
+            "running"
+        } else {
+            "stopped"
+        }
+    } else {
+        // Older runners recorded a terminal milestone only in their private log.
+        let blocked = fs::read_to_string(dir.join("runner.log"))
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .last()
+                    .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+            })
+            .is_some_and(|v| v["phase"] == "blocked");
+        if blocked {
+            "stopped"
+        } else {
+            "running"
+        }
+    };
+    FactorySummary {
+        id: dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        brief: request.brief.chars().take(180).collect(),
+        task: state["task"].as_str().map(String::from),
+        status: status.into(),
+    }
+}
+
+static LAUNCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Daemon {
     fn factory_project(&self, room: &str, supplied: &str) -> Result<PathBuf> {
         let device = self.device_name();
@@ -146,6 +251,46 @@ impl Daemon {
     }
 
     pub(crate) fn start_factory(&self, request: FactoryRequest) -> Result<Response> {
+        self.dispatch_factory(request, false)
+    }
+
+    pub(crate) fn factory_runs(&self, room: &str) -> Result<Response> {
+        let mut runs = Vec::new();
+        let root = run_root()?;
+        if root.exists() {
+            for entry in fs::read_dir(root)?.flatten() {
+                let path = entry.path();
+                if !entry.file_name().to_string_lossy().starts_with('.') {
+                    if let Some(request) = fs::read(path.join("request.json"))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<FactoryRequest>(&b).ok())
+                    {
+                        if request.room == room {
+                            runs.push((entry.metadata()?.modified()?, summarize(&path, &request)));
+                        }
+                    }
+                }
+            }
+        }
+        runs.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+        Ok(Response::FactoryRuns {
+            runs: runs.into_iter().take(10).map(|x| x.1).collect(),
+        })
+    }
+
+    pub(crate) fn resume_factory(&self, room: &str, id: &str) -> Result<Response> {
+        ensure!(
+            id.len() == 24 && id.bytes().all(|c| c.is_ascii_hexdigit()),
+            "Invalid factory run."
+        );
+        let request: FactoryRequest =
+            serde_json::from_slice(&fs::read(run_root()?.join(id).join("request.json"))?)?;
+        ensure!(request.room == room, "Run belongs to another project.");
+        self.dispatch_factory(request, true)
+    }
+
+    fn dispatch_factory(&self, request: FactoryRequest, resume: bool) -> Result<Response> {
+        let _launch = LAUNCH.lock().unwrap_or_else(|e| e.into_inner());
         validate(&request)?;
         let key = fs::canonicalize(local_auth::key_path())
             .context("This run needs a local desktop sign-in.")?;
@@ -178,7 +323,9 @@ impl Daemon {
                 fs::read(&receipt).ok().as_ref() == Some(&payload),
                 "Run ID already in use. Check the project conversation."
             );
-            return Ok(Response::FactoryRun { id });
+            if !resume || summarize(&run, &request).status != "stopped" {
+                return Ok(Response::FactoryRun { id });
+            }
         }
         let project = self.factory_project(&room, &request.project)?;
         let repo = room
@@ -197,34 +344,23 @@ impl Daemon {
             "ct-mcp"
         });
         ensure!(mcp.is_file(), "Install ct-mcp alongside the daemon.");
-        let staging = tempfile::Builder::new()
-            .prefix(".starting-")
-            .tempdir_in(&runs)?;
-        let dir = staging.path();
-        local_auth::restrict_dir(dir);
-        for (name, contents) in [
-            (
-                "factory-run.py",
-                include_str!("../../../scripts/factory-run.py"),
-            ),
-            (
-                "factory-tools.py",
-                include_str!("../../../scripts/factory-tools.py"),
-            ),
-            (
-                "publish-reviewed-draft.py",
-                include_str!("../../../scripts/publish-reviewed-draft.py"),
-            ),
-        ] {
-            local_auth::write_private(&dir.join(name), contents.as_bytes())?;
-        }
-        local_auth::write_private(&dir.join("request.json"), &payload)?;
-        local_auth::write_private(&dir.join("brief.txt"), request.brief.trim().as_bytes())?;
-        if let Err(error) = fs::rename(dir, &run) {
-            if fs::read(&receipt).ok().as_ref() == Some(&payload) {
-                return Ok(Response::FactoryRun { id });
+        if resume {
+            install_runner(&run)?;
+        } else {
+            let staging = tempfile::Builder::new()
+                .prefix(".starting-")
+                .tempdir_in(&runs)?;
+            let dir = staging.path();
+            local_auth::restrict_dir(dir);
+            install_runner(dir)?;
+            local_auth::write_private(&dir.join("request.json"), &payload)?;
+            local_auth::write_private(&dir.join("brief.txt"), request.brief.trim().as_bytes())?;
+            if let Err(error) = fs::rename(dir, &run) {
+                if fs::read(&receipt).ok().as_ref() == Some(&payload) {
+                    return Ok(Response::FactoryRun { id });
+                }
+                return Err(error.into());
             }
-            return Err(error.into());
         }
         let launch = (|| -> Result<_> {
             let mut paths = Vec::new();
@@ -281,20 +417,43 @@ impl Daemon {
             Ok(child) => child,
             Err(error) => {
                 // No child ran, so retrying the same brief is safe.
-                fs::remove_dir_all(&run)?;
+                if !resume {
+                    fs::remove_dir_all(&run)?;
+                }
                 return Err(error);
             }
         };
-        let _ = self.room_post_human(
-            &room,
-            &request.brief,
-            Some(&format!("{}-{}", request.lead.to_lowercase(), &id[..8])),
-            None,
-        );
+        // The child independently locks its state directory; the PID lets a
+        // restarted desktop distinguish a live detached child from a stopped one.
+        let _ = fs::write(run.join("pid"), child.id().to_string());
+        if resume {
+            let _ = fs::remove_file(run.join("stopped"));
+            let _ = self.room_send(
+                "factory",
+                &format!("Resuming run {} from its saved task and review.", &id[..8]),
+                &room,
+                Some("human"),
+                false,
+                0,
+            );
+        } else {
+            let _ = self.room_post_human(
+                &room,
+                &request.brief,
+                Some(&format!("{}-{}", request.lead.to_lowercase(), &id[..8])),
+                None,
+            );
+        }
         let daemon = self.clone();
         let run_id = id.clone();
         std::thread::spawn(move || {
+            let pid = child.id().to_string();
             if !child.wait().is_ok_and(|s| s.success()) {
+                let _launch = LAUNCH.lock().unwrap_or_else(|e| e.into_inner());
+                if fs::read_to_string(run.join("pid")).ok().as_ref() != Some(&pid) {
+                    return;
+                }
+                let _ = fs::write(run.join("stopped"), b"");
                 let _ = daemon.room_send(
                     "factory",
                     &format!(
@@ -309,5 +468,29 @@ impl Daemon {
             }
         });
         Ok(Response::FactoryRun { id })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_a_stopped_run_keeps_its_original_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let request: FactoryRequest = serde_json::from_value(serde_json::json!({
+            "room":"github.com/example/repo","project":"/checkout","brief":"Update the README",
+            "lead":"Claude","worker":"Codex","reviewer":"Béa","request_id":"12345678"
+        }))
+        .unwrap();
+        fs::write(dir.path().join("runner.log"), "{\"phase\":\"blocked\"}\n").unwrap();
+        fs::create_dir(dir.path().join("state")).unwrap();
+        let state = dir.path().join("state/state.json");
+        fs::write(&state, "{\"task\":\"tk_abc\",\"verdict\":\"approved\"}").unwrap();
+        let run = summarize(dir.path(), &request);
+        assert_eq!(run.task.as_deref(), Some("tk_abc"));
+        assert_eq!(run.status, "stopped");
+        fs::write(&state, "{\"task\":\"tk_abc\",\"finished\":true}").unwrap();
+        assert_eq!(summarize(dir.path(), &request).status, "finished");
     }
 }

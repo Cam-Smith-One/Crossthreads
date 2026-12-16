@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { referencesTask, reviewAttachment, taskRoomLink } from "@/lib/reviewConversation";
 import { parseRoomLink } from "@/lib/roomVoice";
+import { StoppedFactoryRuns } from "@/components/StoppedFactoryRuns";
 import { RoomComposer } from "@/components/RoomComposer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandLine } from "@/components/common";
@@ -298,6 +299,7 @@ export function RoomsPage({
         </div>
         {!atLatest && <Button size="sm" variant="outline" className="project-jump" onClick={()=>{stick.current=true;stream.current?.scrollTo({top:stream.current.scrollHeight});}}><ArrowDown/>Latest messages</Button>}
         </section>
+                {canManageCrew && <StoppedFactoryRuns key={current.room} room={current.room} onResumed={()=>refreshMessages.current?.()}/>}
                 {unavailable ? <div role="status" className="space-y-2 border-t p-3 text-sm">
                   <p>{!task ? "This task is unavailable in this project." : "This review attachment is unavailable in this tab. Reopen it from the task inspector."}</p>
                   <a className="text-primary underline" href={task ? taskRoomLink(current.room,taskId) : "#/rooms/" + encodeURIComponent(current.room)}>{task ? "Open task conversation" : "Open project conversation"}</a>
