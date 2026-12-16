@@ -461,15 +461,18 @@ mod tests {
         )
         .is_err());
         assert!(allowed(
-            &Request::CrewSession {
+            &Request::CrewSession(crate::protocol::CrewSessionRequest {
                 project: "/example".into(),
                 tool: "codex".into(),
                 lead: "claude-code".into(),
                 partner: None,
+                roster: None,
+                alias: None,
+                lead_alias: None,
                 run_id: "aa001122".into(),
                 goal: "test".into(),
                 launch: true,
-            },
+            }),
             &phone
         )
         .is_err());
@@ -480,6 +483,17 @@ mod tests {
             serde_json::json!({"op":"room_provider_turn","provider":"local","room":"r","text":"hi","request_id":"00000001"}),
         ] {
             let req: Request = serde_json::from_value(op).unwrap();
+            assert!(allowed(&req, &phone).is_err());
+            assert!(!req.is_peer_request());
+        }
+        for req in [
+            Request::GitCheckouts { known: vec![] },
+            Request::GitHubRepositories { page: None },
+            Request::GitClone {
+                url: "https://example.org/repo".into(),
+                parent: "/tmp".into(),
+            },
+        ] {
             assert!(allowed(&req, &phone).is_err());
             assert!(!req.is_peer_request());
         }

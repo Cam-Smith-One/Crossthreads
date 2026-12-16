@@ -44,9 +44,15 @@ Everything runs on your machines. There's no account, no telemetry and no hosted
 
 ## Working with a lead agent
 
-On the computer with two signed-in coding CLIs (Claude Code, Codex or Gemini CLI), open **Home → Connect a project**. Select a folder, pick the lead, and start with a small assignment. Crossthreads preflights both clients, opens the specialist and then the lead, and connects both to the room through MCP. Claude and Codex receive the bridge at launch. Gemini uses a project entry in `.gemini/settings.json` that you can remove with `gemini mcp remove --scope project crossthreads_crew`. Complete any project-trust or tool prompts in their windows. The handoff view updates as the specialist joins, receives the task, returns an answer and the lead reports back. **Talk to my lead** opens the room with that participant selected. Start voice, then tap to talk in a browser that supports speech recognition and playback.
+Open **Home → Connect a project**. Choose an existing checkout, browse repositories accessible to your signed-in GitHub CLI, clone a Git URL, or enter a local folder. Cloning creates a checkout under the parent folder you choose.
 
-A new crew starts fresh CLI conversations under your local account. Each CLI loads its own applicable settings, connected tools and approval rules. A handoff shares the task and its answer. For example, Claude can look up a Linear issue and give Codex the relevant details. Codex needs its own authorized Linear connector to update that issue. Grok Build can join an existing room through `crossthreads connect`, or reopen an indexed conversation with **Continue in Grok Build**. A Grok model selected through a gateway uses the gateway connection.
+Add the agents you want and give each a distinct name. You can start with one agent, use several instances of the same CLI, or mix Claude Code, Codex, Gemini CLI and Grok Build. Choose who leads and give them a first assignment. Crossthreads checks every seat before opening terminals. Complete project-trust and tool prompts there.
+
+Open the room to see who joined, what each agent picked up, and what they returned. During a voice session, say “switch to Béa” to speak to that agent. You can rename agents in the room. Names and project crew preferences are saved in this browser. Typed drafts stay with their room and recipient in this tab.
+
+Each CLI starts a fresh conversation under your account and loads its own applicable settings, connectors and approval rules. For example, Claude can look up a Linear issue and give Codex the relevant details. Codex needs its own authorized Linear connection to update the issue. Use **Continue in Grok Build** to reopen an indexed Grok session.
+
+Crossthreads adds a room connection through MCP. Claude and Codex receive it at launch. Gemini and Grok Build use project entries in `.gemini/settings.json` and `.grok/config.toml` respectively. You can remove Gemini’s entry with `gemini mcp remove --scope project crossthreads_crew`.
 
 Both agents start in the exact local folder you select. They see the same files there, including uncommitted edits, subject to each client's permissions. For parallel edits, use separate Git worktrees and coordinate through the repository room. On different machines, give each agent its own checkout of the same Git remote and connect the devices for room messaging. Git pushes and pulls move the code between those checkouts.
 
@@ -54,7 +60,7 @@ For **OpenRouter**, **Vercel AI Gateway**, or a **local OpenAI-compatible server
 
 Provider references: [OpenRouter](https://openrouter.ai/docs/api/reference/overview), [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions), [local Ollama compatibility](https://docs.ollama.com/api/openai-compatibility), and [Gemini CLI MCP](https://geminicli.com/docs/tools/mcp-server/).
 
-From a source checkout on macOS, open [Open Project Desk.command](scripts/Open%20Project%20Desk.command) to build and open a signed-in local app. It uses a separate on-device database and starts without automatically indexing your past sessions. Keep the launch window open while using it.
+From a source checkout on macOS, open [Open Project Desk.command](scripts/Open%20Project%20Desk.command) to build and open a signed-in local app. It uses a separate on-device database and starts without automatically indexing your past sessions. Keep the launch window open while using it. To sign in an embedded browser or another browser profile, run [Copy Project Desk sign-in.command](scripts/Copy%20Project%20Desk%20sign-in.command) and paste the one-time link into that tab’s sign-in form.
 
 For an existing room, open **Home → Brief a lead**, choose a room and its listening lead, and describe the outcome you want. For example, ask Claude to coordinate Codex and Grok on a release review. Each specialist can receive a separate question and return its result to Claude. When you start from a fresh project, choose **My agent’s chat** to copy the brief into a connected agent.
 

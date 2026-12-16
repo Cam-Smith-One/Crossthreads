@@ -1,43 +1,86 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, FolderGit2, Headphones, Radio, Users } from "lucide-react";
-import { chooseProjectFolder, crewSession, getRoomMessages, getRooms, recentFolders, type CrewLaunch, type CrewTool, type RoomMessage, type RoomView } from "@/api";
+import { ArrowLeft, ArrowRight, Check, FolderGit2, Headphones, Plus, Radio, Users, X } from "lucide-react";
+import { chooseProjectFolder, crewSession, getRoomMessages, getRooms, recentFolders, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
+import { GitProjectPicker, rememberGitCandidate } from "./GitProjectPicker";
+import { friendlyAgentText, projectAgentName, saveProjectAgentNames, useProjectAgentName } from "@/lib/projectAgents";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 
-const LABEL = { "claude-code": "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI" };
-const TOOLS: CrewTool[] = ["claude-code", "codex", "gemini-cli"];
-const DEFAULT_GOAL = "Ask your specialist to inspect this project’s README and name its main purpose. Bring me the answer and the file it came from. Keep the project read-only.";
+const LABEL = { "claude-code": "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", "grok-build": "Grok Build" };
+const TOOLS = Object.keys(LABEL) as CrewTool[];
+const DEFAULT_GOAL = "Read this project’s README and tell me what the project does. Cite the file you used and leave the project unchanged.";
 const STORAGE = "ct-project-crew-run-v1";
-type Run = {
-  id: string;
-  lead: CrewTool;
-  specialist: CrewTool;
-  goal: string;
-  project: string;
-  room: string;
-  opened: CrewTool[];
-};
+const toolAlias = (tool: CrewTool) => tool.split("-")[0];
+const address = (member: ProjectMember, id: string) => member.alias + "-" + id;
+type Team = { members: ProjectMember[]; lead: string };
+type Run = Team & { id: string; goal: string; project: string; room: string; opened: string[] };
+
+function defaultMember(tool: CrewTool, members: ProjectMember[]): ProjectMember {
+  const base = toolAlias(tool);
+  let alias = base;
+  let index = 1;
+  while (members.some(m => m.alias === alias)) alias = base + "-" + ++index;
+  let name: string = LABEL[tool];
+  let suffix = 1;
+  while (members.some(m => m.name === name)) name = LABEL[tool] + " " + ++suffix;
+  return { tool, alias, name };
+}
+
+function validTeam(value: Partial<Team>): value is Team {
+  return Array.isArray(value.members) && value.members.length > 0 && value.members.length <= 16
+    && value.members.every(m => m && TOOLS.includes(m.tool) && typeof m.name === "string" && m.name.trim()
+      && /^[a-z][a-z0-9_-]{0,31}$/.test(m.alias))
+    && new Set(value.members.map(m => m.alias)).size === value.members.length
+    && value.members.some(m => m.alias === value.lead);
+}
 
 function restore(): Run | null {
   try {
     const r = JSON.parse(sessionStorage.getItem(STORAGE) || "null");
-    if (r && !r.specialist) r.specialist = r.lead === "codex" ? "claude-code" : "codex";
-    return r && TOOLS.includes(r.specialist) && r.lead !== r.specialist && /^[a-f0-9]{16}$/.test(r.id) && TOOLS.includes(r.lead)
-      && typeof r.project === "string" && typeof r.room === "string" && typeof r.goal === "string"
-      && Array.isArray(r.opened) && r.opened.every((t: CrewTool) => TOOLS.includes(t)) ? r : null;
+    if (!r || !/^[a-f0-9]{16}$/.test(r.id) || typeof r.project !== "string" || typeof r.room !== "string"
+      || typeof r.goal !== "string" || !Array.isArray(r.opened)) return null;
+    if (!r.members && TOOLS.includes(r.lead)) {
+      const partner = r.specialist || (r.lead === "codex" ? "claude-code" : "codex");
+      if (!TOOLS.includes(partner)) return null;
+      r.members = [defaultMember(r.lead, []), defaultMember(partner, [])];
+      r.lead = toolAlias(r.lead);
+      r.opened = r.opened.filter((t: CrewTool) => TOOLS.includes(t)).map(toolAlias);
+    }
+    return validTeam(r) ? r as Run : null;
   } catch { return null; }
 }
-const alias = (tool: CrewTool, id: string) => tool.split("-")[0] + "-" + id;
+
+const profileKey = (path: string) => "ct-project-team:" + path;
+function savedTeam(path: string): Team | null {
+  try {
+    const entry = JSON.parse(localStorage.getItem(profileKey(path)) || "null");
+    const room: unknown = entry?.room;
+    const id: unknown = entry?.id;
+    if (!entry || !validTeam(entry)) return null;
+    return { lead: entry.lead, members: entry.members.map(m => ({
+      ...m, name: typeof room === "string" && typeof id === "string" ? projectAgentName(room, address(m, id), m.name) : m.name,
+    })) };
+  } catch { return null; }
+}
+
+function remember(run: Run, enteredPath: string) {
+  saveProjectAgentNames(run.room, Object.fromEntries(run.members.map(m => [address(m, run.id), m.name])));
+  try {
+    const team = JSON.stringify({ members: run.members, lead: run.lead, room: run.room, id: run.id });
+    rememberGitCandidate(run.project);
+    localStorage.setItem(profileKey(run.project), team);
+    if (enteredPath !== run.project) localStorage.setItem(profileKey(enteredPath), team);
+  } catch { /* A temporary browser session can still launch agents. */ }
+}
 
 function Receipt({ run }: { run: Run }) {
   const [room, setRoom] = useState<RoomView>();
-  const [receipts, setReceipts] = useState<Record<string, RoomMessage>>({});
+  const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [offline, setOffline] = useState(false);
-  const lead = alias(run.lead, run.id);
-  const specialist = alias(run.specialist, run.id);
-
+  const display = useProjectAgentName(run.room);
+  const lead = run.lead + "-" + run.id;
   useEffect(() => {
     let active = true;
     let fetching = false;
@@ -46,16 +89,14 @@ function Receipt({ run }: { run: Run }) {
       if (fetching || document.hidden) return;
       fetching = true;
       try {
-        const [rooms, messages] = await Promise.all([getRooms(), getRoomMessages(run.room, cursor)]);
+        const [rooms, updates] = await Promise.all([getRooms(), getRoomMessages(run.room, cursor)]);
         if (!active) return;
         setRoom(rooms.find(r => r.room === run.room));
-        if (messages.length) cursor = messages[messages.length - 1].id;
-        const newReceipts: Record<string, RoomMessage> = {};
-        for (const m of messages) {
-          if (m.author !== lead || m.human || !/^(human|you)$/.test(m.to || "")) continue;
-          for (const id of m.text.match(/\btk_[a-z0-9]+\b/gi) ?? []) newReceipts[id] = m;
+        if (updates.length) {
+          cursor = updates[updates.length - 1].id;
+          const humanReplies = updates.filter(m => m.author === lead && !m.human && /^(human|you)$/.test(m.to || ""));
+          if (humanReplies.length) setMessages(old => [...old, ...humanReplies]);
         }
-        if (Object.keys(newReceipts).length) setReceipts(prev => ({ ...prev, ...newReceipts }));
         setOffline(false);
       } catch { if (active) setOffline(true); }
       finally { fetching = false; }
@@ -64,46 +105,44 @@ function Receipt({ run }: { run: Run }) {
     const timer = window.setInterval(poll, 1500);
     return () => { active = false; window.clearInterval(timer); };
   }, [run.room, lead]);
-
-  const tasks = room?.tasks?.filter(t => t.created_by === lead && t.owner === specialist) ?? [];
-  const done = tasks.find(t => t.status === "done" && t.result.trim());
-  const blocked = tasks.find(t => t.status === "blocked");
-  const returned = done && receipts[done.id];
-  const complete = returned && returned.ts >= Math.floor(done.updated / 1000);
-  const rows: [string, boolean][] = [
-    [`${LABEL[run.lead]} joined`, !!room?.agents.some(a => a.name === lead) || !!tasks.length],
-    [`${LABEL[run.specialist]} joined`, !!room?.agents.some(a => a.name === specialist)],
-    [`${LABEL[run.lead]} handed off a task`, !!tasks.length],
-    ["Specialist returned an answer", !!done],
-    ["Lead reported back", !!complete],
-  ];
-  return <div className="space-y-3 rounded-lg border bg-muted/30 p-3" aria-live="polite">
-    {rows.map(([label, ok]) => <div key={label} className="flex items-center gap-2 text-sm">
-      {ok ? <Check className="size-4 text-success" aria-label="Complete" /> : <span className="mx-0.5 size-3 rounded-full border border-muted-foreground/50" aria-label="Waiting" />}
-      {label}
-    </div>)}
+  const tasks = (room?.tasks ?? []).filter(t => t.created_by === lead && run.members.some(m => address(m, run.id) === t.owner));
+  const replies = messages.filter(m => run.members.length === 1 || tasks.some(t => t.status === "done" && m.text.split(/[^\w]+/).includes(t.id)));
+  const reply = replies[replies.length - 1];
+  return <div className="space-y-2 rounded-lg border bg-muted/30 p-3" aria-live="polite">
+    {run.members.map(m => {
+      const alias = address(m, run.id);
+      const joined = room?.agents.some(a => a.name === alias) || tasks.some(t => t.created_by === alias || t.owner === alias && t.status === "done");
+      return <div key={alias} className="flex items-center gap-2 text-sm">
+        {joined ? <Check className="size-4 text-success" /> : <span className="mx-0.5 size-3 rounded-full border" />}
+        <strong>{display(alias, m.name)}</strong><span className="text-muted-foreground">{joined ? "joined" : run.opened.includes(m.alias) ? "waiting to join" : "waiting to open"}</span>
+      </div>;
+    })}
+    {tasks.map(t => <div key={t.id} className="border-t pt-2 text-sm"><span className="font-medium">{display(t.owner)}</span> · {t.status} · {friendlyAgentText(t.title, display)}
+      {t.result && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{friendlyAgentText(t.result, display)}</p>}</div>)}
+    {reply && <p className="whitespace-pre-wrap border-t pt-2 text-sm"><strong>{display(lead)}</strong> · {friendlyAgentText(reply.text, display)}</p>}
     {offline && <p className="text-xs text-warning">Room updates paused. Reconnecting…</p>}
-    {blocked && <p className="text-sm text-warning">{blocked.result || "The specialist needs your input."}</p>}
-    {done && <p className="text-xs text-muted-foreground">Task <code>{done.id}</code></p>}
-    {done && <p className="max-h-32 overflow-auto whitespace-pre-wrap border-t pt-2 text-sm">{complete ? returned!.text : done.result}</p>}
   </div>;
 }
 
 export function ProjectCrew() {
   const [run, setRun] = useState<Run | null>(restore);
   const [open, setOpen] = useState(false);
+  const [step, setStep] = useState<"project" | "agents">("project");
   const [project, setProject] = useState("");
+  const [teamProject, setTeamProject] = useState("");
   const [goal, setGoal] = useState(DEFAULT_GOAL);
-  const [lead, setLead] = useState<CrewTool>("claude-code");
-  const [specialist, setSpecialist] = useState<CrewTool>("codex");
+  const [members, setMembers] = useState<ProjectMember[]>(() => [defaultMember("claude-code", []), defaultMember("codex", [])]);
+  const [lead, setLead] = useState("claude");
   const [folders, setFolders] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [gitBusy, setGitBusy] = useState(false);
   const lock = useRef(false);
+  const display = useProjectAgentName(run?.room ?? "");
 
   function save(next: Run | null) {
     setRun(next);
-    try { if (next) sessionStorage.setItem(STORAGE, JSON.stringify(next)); else sessionStorage.removeItem(STORAGE); } catch { /* In-memory session still works. */ }
+    try { if (next) sessionStorage.setItem(STORAGE, JSON.stringify(next)); else sessionStorage.removeItem(STORAGE); } catch { /* Storage is optional. */ }
   }
   useEffect(() => {
     if (open && !run) recentFolders().then(setFolders).catch(() => {});
@@ -121,6 +160,24 @@ export function ProjectCrew() {
     finally { lock.current = false; setBusy(""); }
   }
 
+  function chooseAgents() {
+    const path = project.trim();
+    if (path !== teamProject) {
+      const team = savedTeam(path);
+      setMembers(team?.members ?? [defaultMember("claude-code", []), defaultMember("codex", [])]);
+      setLead(team?.lead ?? "claude");
+      setTeamProject(path);
+    }
+    setStep("agents");
+    setError("");
+  }
+
+  function remove(alias: string) {
+    const remaining = members.filter(m => m.alias !== alias);
+    setMembers(remaining);
+    if (lead === alias) setLead(remaining[0].alias);
+  }
+
   async function start() {
     if (lock.current) return;
     lock.current = true;
@@ -128,21 +185,27 @@ export function ProjectCrew() {
     try {
       let next = run;
       if (!next) {
-        setBusy("Checking both clients…");
+        const roster = members.map(m => ({ ...m, name: m.name.trim() }));
+        const names = roster.map(m => m.name.normalize("NFKC").toLocaleLowerCase());
+        if (names.some(n => !n) || new Set(names).size !== names.length) throw new Error("Give each agent a distinct name so you can address it by voice.");
+        const leader = roster.find(m => m.alias === lead)!;
+        setBusy("Checking your agents…");
         const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, "0")).join("");
-        const inspect = (tool: CrewTool) => crewSession(project.trim(), tool, lead, goal.trim(), id, false, tool === lead ? specialist : lead);
-        const [a, b] = await Promise.all([inspect(specialist), inspect(lead)]);
-        if (!a.room || a.room !== b.room || a.project !== b.project) throw new Error("The clients resolved different projects. Check the folder and try again.");
-        next = { id, project: a.project, room: a.room, lead, specialist, goal: goal.trim(), opened: [] };
+        const checks = await Promise.all(roster.map(m => crewSession(project.trim(), m, leader, roster, goal.trim(), id, false)));
+        const first = checks[0];
+        if (!first.room || checks.some((r, i) => r.room !== first.room || r.project !== first.project || r.agent !== address(roster[i], id)))
+          throw new Error("The agents resolved different projects or addresses. Check the folder and try again.");
+        next = { id, project: first.project, room: first.room, lead, members: roster, goal: goal.trim(), opened: [] };
+        remember(next, project.trim());
         save(next);
       }
-      const pair: CrewTool[] = [next.specialist, next.lead];
-      for (const tool of pair) {
-        if (next.opened.includes(tool)) continue;
-        setBusy(`Opening ${LABEL[tool]}…`);
-        const joined: CrewLaunch = await crewSession(next.project, tool, next.lead, next.goal, next.id, true, tool === next.lead ? next.specialist : next.lead);
-        if (joined.room !== next.room || joined.agent !== alias(tool, next.id)) throw new Error("The launch returned a different room or participant. Check the agent terminal.");
-        next = { ...next, opened: [...next.opened, tool] };
+      const leader = next.members.find(m => m.alias === next!.lead)!;
+      for (const member of [...next.members.filter(m => m.alias !== leader.alias), leader]) {
+        if (next.opened.includes(member.alias)) continue;
+        setBusy("Opening " + member.name + "…");
+        const result = await crewSession(next.project, member, leader, next.members, next.goal, next.id, true);
+        if (result.room !== next.room || result.agent !== address(member, next.id)) throw new Error("The launch returned a different room or participant. Check the agent terminal.");
+        next = { ...next, opened: [...next.opened, member.alias] };
         save(next);
       }
     } catch (e) { setError(String(e).replace(/^Error:\s*/, "")); }
@@ -150,52 +213,57 @@ export function ProjectCrew() {
   }
 
   const roomLink = run ? "#/rooms/" + encodeURIComponent(run.room) : "";
-  return <Dialog open={open} onOpenChange={v => { if (!lock.current) setOpen(v); }}>
+  const ready = run && run.opened.length === run.members.length;
+  const disabled = !!busy || gitBusy;
+  return <Dialog open={open} onOpenChange={v => { if (!lock.current && !gitBusy) setOpen(v); }}>
     <DialogTrigger asChild><Button className="desk-primary"><Users />{run ? "My project crew" : "Connect a project"}</Button></DialogTrigger>
-    <DialogContent>
-      <DialogHeader><DialogTitle>{run ? "Your project crew" : "Connect a project"}</DialogTitle>
-        <DialogDescription>{run ? "Follow this handoff live. Your agents’ terminal windows show sign-in, project trust and tool permission prompts." : "Open two coding agents in the same folder and watch your lead delegate the first task."}</DialogDescription>
+    <DialogContent className="max-w-xl">
+      <DialogHeader><DialogTitle>{run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
+        <DialogDescription>{run ? "Follow the conversation here. Sign-in and tool approval prompts appear in each agent’s terminal."
+          : step === "project" ? "Choose a Git repository or a folder on this computer." : "Give each agent a name you’ll remember when you talk to it."}</DialogDescription>
       </DialogHeader>
       {run ? <>
-        <div className="flex items-start gap-2 text-sm"><FolderGit2 className="mt-0.5 size-4 shrink-0" /><code className="break-all">{run.project}</code></div>
-        <p className="break-all text-xs text-muted-foreground">
-          {run.room.startsWith("path:") ? "Local project room" : run.room.startsWith("root:") ? "Git project room" : "Repository room"} · {run.room}
-        </p>
-        <p className="text-sm"><strong>{LABEL[run.lead]}</strong> leads · {LABEL[run.specialist]} assists</p>
+        <p className="flex items-center gap-2 text-sm"><FolderGit2 className="size-4 shrink-0" /><span className="break-all">{run.project}</span></p>
         <Receipt key={run.id} run={run} />
-        {run.opened.length === 2 && <div className="flex flex-wrap gap-2">
-          <Button asChild><a href={roomLink}><Radio />Open conversation</a></Button>
-          <Button asChild variant="outline"><a href={roomLink + "?voice=" + encodeURIComponent(alias(run.lead, run.id))}><Headphones />Talk to my lead</a></Button>
-        </div>}
-      </> : <>
-        <div className="desk-field"><label htmlFor="crew-folder-path">Project folder on this computer</label>
+        {ready && <div className="flex flex-wrap gap-2"><Button asChild><a href={roomLink}><Radio />Open conversation</a></Button>
+          <Button asChild variant="outline"><a href={roomLink + "?voice=" + encodeURIComponent(run.lead + "-" + run.id)}><Headphones />Talk to {display(run.lead + "-" + run.id, run.members.find(m => m.alias === run.lead)?.name)}</a></Button></div>}
+      </> : step === "project" ? <>
+        <GitProjectPicker onSelect={setProject} onBusyChange={setGitBusy} disabled={!!busy} />
+        <div className="desk-field"><label htmlFor="crew-folder-path">Project folder</label>
           <div className="flex flex-wrap gap-2">
-          <Input id="crew-folder-path" className="min-w-40 flex-1" list="crew-folders" value={project} disabled={!!busy} onChange={e => setProject(e.target.value)} placeholder="Absolute path to your project" autoFocus />
-          {/Mac/i.test(navigator.platform) && <Button type="button" variant="outline" disabled={!!busy} onClick={browse}>
-            <FolderGit2 />Choose folder…
-          </Button>}
-          </div>
-          <datalist id="crew-folders">{folders.map(f => <option value={f} key={f} />)}</datalist>
+            <Input id="crew-folder-path" className="min-w-40 flex-1" list="crew-folders" value={project} disabled={disabled} onChange={e => setProject(e.target.value)} placeholder="Path to your local checkout or folder" />
+            {/Mac/i.test(navigator.platform) && <Button type="button" variant="outline" disabled={disabled} onClick={browse}><FolderGit2 />Browse…</Button>}
+          </div><datalist id="crew-folders">{folders.map(f => <option value={f} key={f} />)}</datalist>
         </div>
-        <p className="text-xs text-muted-foreground">Both agents work in this folder and see saved edits immediately. A Git checkout also connects them to its repository room. Each CLI starts a fresh conversation with its own connectors, settings and permissions.</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="desk-field">Lead agent<NativeSelect value={lead} disabled={!!busy} onChange={e => {
-            const selected = e.target.value as CrewTool;
-            if (selected === specialist) setSpecialist(lead);
-            setLead(selected);
-          }}>{TOOLS.map(tool => <option key={tool} value={tool}>{LABEL[tool]}</option>)}</NativeSelect></label>
-          <label className="desk-field">Specialist<NativeSelect value={specialist} disabled={!!busy} onChange={e => setSpecialist(e.target.value as CrewTool)}>
-            {TOOLS.filter(tool => tool !== lead).map(tool => <option key={tool} value={tool}>{LABEL[tool]}</option>)}
-          </NativeSelect></label>
-        </div>
-        {(lead === "gemini-cli" || specialist === "gemini-cli") && <p className="text-xs text-muted-foreground">Gemini uses the project’s MCP settings. Crossthreads registers its local connection for this folder when you start the crew.</p>}
-        <label className="desk-field">First assignment<Textarea rows={3} value={goal} disabled={!!busy} onChange={e => setGoal(e.target.value)} /></label>
+        <Button disabled={disabled || !project.trim()} onClick={chooseAgents}>{busy || "Choose agents"}<ArrowRight /></Button>
+      </> : <>
+        <button type="button" disabled={disabled} onClick={() => setStep("project")} className="flex items-center gap-2 break-all text-left text-xs text-muted-foreground"><ArrowLeft className="size-4 shrink-0" />{project}</button>
+        <fieldset disabled={disabled} className="space-y-2"><legend className="mb-2 text-sm font-medium">Agents</legend>
+          {members.map((m, i) => <div key={m.alias} className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/25 p-2.5">
+            <label className="desk-field min-w-28 flex-1"><span className="text-xs">Agent</span><NativeSelect aria-label={"Agent " + (i+1) + " CLI"} value={m.tool} onChange={e => {
+              const tool = e.target.value as CrewTool;
+              const next = defaultMember(tool, members.filter(other => other !== m));
+              const keepName = m.name !== LABEL[m.tool] && !new RegExp("^" + LABEL[m.tool] + " [0-9]+$").test(m.name);
+              setMembers(members.map(other => other === m ? {...m, tool, name: keepName ? m.name : next.name} : other));
+            }}>{TOOLS.map(tool => <option key={tool} value={tool}>{LABEL[tool]}</option>)}</NativeSelect></label>
+            <label className="desk-field min-w-28 flex-1"><span className="text-xs">Name</span><Input aria-label={"Agent " + (i+1) + " name"} maxLength={120} value={m.name} onChange={e => setMembers(members.map(other => other === m ? {...m, name: e.target.value} : other))} /></label>
+            {members.length > 1 && <Button variant="ghost" size="icon" aria-label={"Remove " + (m.name || "agent")} onClick={() => remove(m.alias)}><X /></Button>}
+          </div>)}
+          <Button type="button" size="sm" variant="outline" disabled={members.length >= 16} onClick={() => {
+            const tool = TOOLS.find(t => !members.some(m => m.tool === t)) ?? "codex";
+            setMembers([...members, defaultMember(tool, members)]);
+          }}><Plus />Add agent</Button>
+        </fieldset>
+        {members.length > 1 && <label className="desk-field">Who should lead?<NativeSelect value={lead} disabled={disabled} onChange={e => setLead(e.target.value)}>{members.map(m => <option key={m.alias} value={m.alias}>{m.name || LABEL[m.tool]}</option>)}</NativeSelect></label>}
+        <p className="text-xs text-muted-foreground">Agents share the selected folder and keep their own connectors and permissions.{members.some(m => m.tool === "gemini-cli") && " Gemini adds its room connection to .gemini/settings.json."}{members.some(m => m.tool === "grok-build") && " Grok adds its room connection to .grok/config.toml."}</p>
+        <label className="desk-field">First assignment<Textarea rows={2} value={goal} disabled={disabled} onChange={e => setGoal(e.target.value)} /></label>
       </>}
       {!busy && error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
-      {(!run || run.opened.length < 2) && <Button disabled={!!busy || (!run && (!project.trim() || !goal.trim()))} onClick={start}>
-        {busy || (run ? "Continue opening crew" : "Connect and start handoff")}<ArrowRight />
-      </Button>}
-      {run && !busy && <button className="justify-self-start text-xs text-muted-foreground underline" onClick={() => { setProject(run.project); setLead(run.lead); setSpecialist(run.specialist); save(null); setError(""); }}>Set up another crew</button>}
+      {!ready && (run || step === "agents") && <Button disabled={disabled || (!run && (!goal.trim() || members.some(m => !m.name.trim())))} onClick={start}>
+        {busy || (run ? "Continue opening agents" : "Start project")}<ArrowRight /></Button>}
+      {run && !busy && <button className="justify-self-start text-xs text-muted-foreground underline" onClick={() => {
+        setProject(run.project); setMembers(savedTeam(run.project)?.members ?? run.members); setLead(run.lead); setStep("project"); save(null); setError("");
+      }}>Connect another project</button>}
     </DialogContent>
   </Dialog>;
 }

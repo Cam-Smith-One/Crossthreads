@@ -6,6 +6,7 @@ import { ArrowLeft, Ear, Lock, MessagesSquare, Smartphone } from "lucide-react";
 import { getRoomMessages, getRooms, type RoomMessage, type RoomView } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { friendlyAgentText, projectAgentName, useProjectAgentName } from "@/lib/projectAgents";
 import { parseRoomLink } from "@/lib/roomVoice";
 import { RoomComposer } from "@/components/RoomComposer";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -94,6 +95,7 @@ export function RoomsPage({
   const refreshMessages = React.useRef<() => void>();
 
   const list = rooms ?? [];
+  const label = useProjectAgentName(selected || "");
   const current = list.find((r) => r.room === selected) ?? null;
   const anyoneListening = list.some((r) => r.agents.some((a) => a.listening));
   React.useEffect(() => {
@@ -222,7 +224,7 @@ export function RoomsPage({
         <div className="rounded-lg border border-dashed px-6 py-10">
           <div className="mx-auto max-w-lg space-y-4 text-center">
             <MessagesSquare className="mx-auto size-8 text-muted-foreground" />
-            <p className="font-medium">{linkedVoice?.voice ? "Waiting for " + linkedVoice.voice + " to join this room…" : "No room has been used yet"}</p>
+            <p className="font-medium">{linkedVoice?.voice ? "Waiting for " + label(linkedVoice.voice) + " to join this room…" : "No room has been used yet"}</p>
             <div className="space-y-3 text-left text-[13px] text-muted-foreground">
               <p>
                 Open two agents in the same project. In the one that should do the work, say{" "}
@@ -271,7 +273,7 @@ export function RoomsPage({
                       </span>
                       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span className="truncate">
-                          {r.agents.length > 0 ? r.agents.map((a) => a.name).join(", ") : "No agents yet"}
+                          {r.agents.length > 0 ? r.agents.map((a) => projectAgentName(r.room, a.name)).join(", ") : "No agents yet"}
                         </span>
                         {r.last_ts > 0 && <span className="ml-auto shrink-0 tabular-nums">{since(r.last_ts)}</span>}
                       </span>
@@ -313,7 +315,7 @@ export function RoomsPage({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {current.agents.map((a) => (
                         <span
-                          key={a.name}
+                          key={label(a.name)}
                           className={cn(
                             "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs",
                             a.listening ? "border-success/40 bg-success/10" : "text-muted-foreground",
@@ -321,20 +323,20 @@ export function RoomsPage({
                           title={a.listening ? "Waiting for a message" : `Last seen ${since(a.seen)}`}
                         >
                           <Dot tone={a.listening ? "success" : "muted"} pulse={a.listening} />
-                          {a.name}
+                          {label(a.name)}
                           <span className="text-muted-foreground">{a.listening ? "listening" : since(a.seen)}</span>
                         </span>
                       ))}
                       {current.claims.map((c) => (
                         <span
                           key={c.path}
-                          title={`${c.path} is claimed by ${c.holder} until ${clock(c.expires)}`}
+                          title={`${c.path} is claimed by ${label(c.holder)} until ${clock(c.expires)}`}
                           className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs"
                         >
                           <Lock className="size-3 text-warning" />
                           <span className="font-mono">{c.path.split(/[\\/]/).slice(-2).join("/")}</span>
                           <span className="text-muted-foreground">
-                            · {c.holder} until {clock(c.expires)}
+                            · {label(c.holder)} until {clock(c.expires)}
                           </span>
                         </span>
                       ))}
@@ -376,7 +378,7 @@ export function RoomsPage({
                         <>
                           <Ear className="size-6 text-success" />
                           <p>
-                            <span className="font-medium text-foreground">{listening.map((a) => a.name).join(" and ")}</span>{" "}
+                            <span className="font-medium text-foreground">{listening.map((a) => label(a.name)).join(" and ")}</span>{" "}
                             {listening.length === 1 ? "is" : "are"} listening. Nothing has been said yet: the conversation
                             appears here when the other agent sends its first message.
                           </p>
@@ -414,15 +416,15 @@ export function RoomsPage({
                                 m.human ? "bg-primary text-primary-foreground" : authorTone(m.author),
                               )}
                             >
-                              {m.human ? "You" : initials(m.author)}
+                              {m.human ? "You" : initials(label(m.device ? m.author + "@" + m.device : m.author))}
                             </span>
                           )}
                           <div className={cn("flex min-w-0 max-w-[85%] flex-col gap-1", m.human && "items-end")}>
                             {!grouped && (
                               <div className={cn("flex flex-wrap items-baseline gap-x-1.5 text-xs", m.human && "flex-row-reverse")}>
-                                <span className="font-medium">{m.human ? "You" : m.author}</span>
+                                <span className="font-medium">{m.human ? "You" : label(m.device ? m.author + "@" + m.device : m.author)}</span>
                                 {m.device && <span className="text-muted-foreground">@{m.device}</span>}
-                                {m.to && <span className="text-muted-foreground">→ {m.to}</span>}
+                                {m.to && <span className="text-muted-foreground">→ {label(m.to)}</span>}
                                 <span className="tabular-nums text-muted-foreground">{clock(m.ts)}</span>
                               </div>
                             )}
@@ -434,7 +436,7 @@ export function RoomsPage({
                                 !m.human && !done && "bg-background",
                               )}
                             >
-                              {m.text}
+                              {friendlyAgentText(m.text, label)}
                             </div>
                           </div>
                         </div>
@@ -455,7 +457,7 @@ export function RoomsPage({
               </>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground">
-                {linkedVoice?.voice && linkedVoice.room === selected ? "Waiting for " + linkedVoice.voice + " to join this room…" : selected ? "This room is unavailable." : "Choose a room."}
+                {linkedVoice?.voice && linkedVoice.room === selected ? "Waiting for " + label(linkedVoice.voice) + " to join this room…" : selected ? "This room is unavailable." : "Choose a room."}
                 <Button variant="outline" size="sm" className="md:hidden" onClick={() => { setShowConvo(false); window.location.hash = "/rooms"; }}>Back to rooms</Button>
               </div>
             )}

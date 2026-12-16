@@ -20,6 +20,7 @@ default = []
 onnx = ["ct-embed/onnx", "ct-index/onnx"]
 
 [dependencies]
+toml_edit = "=0.20.2"
 tempfile = "3"
 jsonc-parser = { version = "0.26", features = ["serde"] }
 ct-core = { workspace = true }

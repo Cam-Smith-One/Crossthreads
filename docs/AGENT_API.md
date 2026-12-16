@@ -656,23 +656,17 @@ the assignee. Keep one task for this decision.
 2. Post the question and task ID to the room with `crossthreads_room_send(me, room, text, wait=false)`. The user can open the room and answer by text or voice. Call `crossthreads_room_wait(me, room)` and look for a message marked `(human)` answering that question. If the wait times out, keep the task blocked and check again later. Opening or dismissing the call alone conveys no decision.
 3. Once the user answers, call `crossthreads_task(me, room, id, status="doing", result="Decision: skip existing contacts.")`. This clears the blocker. Finish the work and report its outcome with `status="done"`.
 
-## Start two local project agents
+## Start a local project crew
 
-The authenticated desktop RPC `crew_session` preflights or opens one terminal.
-Send the same absolute project folder, goal, lead and hexadecimal run ID in
-both requests. Set `tool` to the participant being opened and `partner` to
-the other participant. Valid project participants are `claude-code`, `codex`
-and `gemini-cli`. Existing Claude/Codex clients can omit `partner`.
+The authenticated desktop RPC `crew_session` preflights or opens one terminal. Send the same absolute project folder, goal, roster, lead and run ID for every participant. Each member has a unique short routing alias and an optional display name. The same CLI can occupy several seats. A crew can have one to sixteen members.
 
 ```json
-{"op":"crew_session","project":"/work/example","tool":"gemini-cli","lead":"codex","partner":"codex","run_id":"cab1e123","goal":"Review the migration plan.","launch":false}
+{"op":"crew_session","project":"/work/example","tool":"codex","lead":"claude-code","alias":"review","lead_alias":"design","roster":[{"alias":"design","tool":"claude-code","name":"Ada"},{"alias":"review","tool":"codex","name":"Béa"}],"run_id":"cab1e123","goal":"Review the migration plan.","launch":false}
 ```
 
-A successful reply provides the canonical project path, room, run-specific
-agent alias and a message. Preflight both participants, then send
-`launch: true` for the specialist followed by the lead. Retry a failed
-participant with its original run ID. Provider sign-in and permission prompts
-appear in that participant's terminal.
+Preflight every seat, then open the other agents followed by the lead with `launch: true`. Retry a failed seat with its original run ID. Successful responses include the canonical folder, room and run-specific agent address. Original two-agent requests using `partner` still work. Sign-in and approval prompts appear in each agent's terminal.
+
+The CLI uses its own native settings, connectors and project-trust decisions. Claude and Codex receive the room server as a startup override. Grok Build loads its room server from the project's `.grok/config.toml`.
 
 On its first launch in a project, Gemini CLI gets a portable
 `crossthreads_crew` entry in `.gemini/settings.json`. It uses `ct-mcp` on

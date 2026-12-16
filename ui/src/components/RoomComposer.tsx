@@ -3,6 +3,8 @@ import { ArrowLeft, Mic, Phone, PhoneOff, Send, Square, Volume2 } from "lucide-r
 import { getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
 import { isVoiceReply } from "@/lib/roomVoice";
+import { useProjectAgentName, spokenAgentText, voiceHandoff } from "@/lib/projectAgents";
+import { RoomAgentNames } from "./RoomAgentNames";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
@@ -21,6 +23,15 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 
+function readDrafts(room: string): { target: string; texts: Record<string, string> } {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("ct-room-drafts:" + room) || "null");
+    if (saved && typeof saved.target === "string" && saved.texts && typeof saved.texts === "object")
+      return { target: saved.target, texts: Object.fromEntries(Object.entries(saved.texts).filter((e): e is [string,string] => typeof e[1] === "string")) };
+  } catch { /* Session storage is optional. */ }
+  return { target: "", texts: {} };
+}
+
 export function RoomComposer({ canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError }: {
   requestedVoice?: string;
   canUseModels?: boolean;
@@ -30,11 +41,30 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
   onSent: () => void;
   onError: (message: string) => void;
 }) {
-  const [route, setRoute] = React.useState([""]);
+  const label = useProjectAgentName(room.room);
+  const [initialDrafts] = React.useState(() => readDrafts(room.room));
+  const [route, setRoute] = React.useState([requestedVoice || initialDrafts.target]);
   const target = route[route.length - 1];
   const [voiceChoice, setVoiceChoice] = React.useState("");
   const [callLead, setCallLead] = React.useState("");
-  const [draft, setDraft] = React.useState("");
+  const [drafts, setDrafts] = React.useState(initialDrafts.texts);
+  const draft = Object.hasOwnProperty.call(drafts, target) ? drafts[target] : "";
+  function setDraft(update: React.SetStateAction<string>) {
+    setDrafts(previous => {
+      const current = Object.hasOwnProperty.call(previous, target) ? previous[target] : "";
+      const text = typeof update === "function" ? update(current) : update;
+      const next = { ...previous, [target]: text };
+      if (!text) delete next[target];
+      return next;
+    });
+  }
+  React.useEffect(() => {
+    try {
+      const key = "ct-room-drafts:" + room.room;
+      if (Object.keys(drafts).length) sessionStorage.setItem(key, JSON.stringify({ target, texts: drafts }));
+      else sessionStorage.removeItem(key);
+    } catch { /* Keep drafts in memory if the browser cannot save them. */ }
+  }, [room.room, target, drafts]);
   const [sending, setSending] = React.useState(false);
   const [recording, setRecording] = React.useState(false);
   const [readAloud, setReadAloud] = React.useState(false);
@@ -60,10 +90,12 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
   }, [canUseModels]);
   const readyModels = models.filter(m => m.ready && m.author);
   const people = room.agents.filter(a => !a.name.startsWith("provider/")).map(a => ({
-    name: a.name, label: a.name, listening: a.listening, status: a.listening ? "listening" : "away",
+    name: a.name, label: label(a.name), listening: a.listening, status: a.listening ? "listening" : "away",
   })).concat(readyModels.map(m => ({
-    name: m.author, label: m.model, listening: true, status: PROVIDERS[m.id],
+    name: m.author, label: label(m.author, m.model), listening: true, status: PROVIDERS[m.id],
   })));
+  const roster = React.useRef(people);
+  roster.current = people;
   const available = people.filter(agent => agent.listening);
   const assignedTasks = (room.tasks ?? []).filter(t => (t.status === "todo" || t.status === "doing") && readyModels.some(m => m.author === t.owner));
 
@@ -132,10 +164,10 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
       cursor.current = message.id;
       const audible = inCall ? isVoiceReply(message, target, messages) : !message.human && (!target || message.author === target);
       if (audible) {
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(message.author + ". " + message.text));
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(label(message.device ? message.author + "@" + message.device : message.author) + ". " + spokenAgentText(message.text, label)));
       }
     }
-  }, [inCall, readAloud, loading, messages, room.room, room.agents, target, recording]);
+  }, [inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
 
   function dictate(direct = false) {
     if (mic.current) { mic.current.stop(); return; }
@@ -156,9 +188,18 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
       setRecording(false);
       if (!direct || !spoken || !live.current) return;
       setSending(true);
-      setNotice("Sending to " + target + "…");
+      const handoff = voiceHandoff(spoken, roster.current);
+      if (handoff) {
+        setSending(false);
+        if (handoff.agent) changeRoute([...route, handoff.agent.name]);
+        const confirmation = handoff.agent ? "Speaking with " + handoff.agent.label + "." : handoff.error;
+        setNotice(confirmation);
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(confirmation));
+        return;
+      }
+      setNotice("Sending to " + label(target) + "…");
       post(spoken, target).then(() => {
-        if (live.current) { onSent(); setNotice("Sent to " + target + ". Tap to talk again."); }
+        if (live.current) { onSent(); setNotice("Sent to " + label(target) + ". Tap to talk again."); }
       }).catch(err => {
         if (live.current) { setDraft(previous => [previous, spoken].filter(Boolean).join(" ")); setNotice("Voice turn saved in your draft."); onError(String(err)); }
       }).finally(() => { if (live.current) setSending(false); });
@@ -198,13 +239,14 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
       <ModelParticipant room={room.room} onSaved={(profiles, picked) => { setModels(profiles); changeRoute([...route, picked.author]); }} />
       {assignedTasks.map(t => <Button key={t.id} type="button" size="sm" variant="outline" disabled={sending || recording} onClick={() => answerTask(t.id, t.owner)}>Send task to model · {t.title}</Button>)}
     </div>}
+    {people.length > 0 && !inCall && <RoomAgentNames room={room.room} agents={people} />}
     <section aria-label="Agent voice session" className="rounded-lg border bg-card px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
           <Phone className="size-4" />
         </span>
         <div className="min-w-32 flex-1">
-          <p className="text-sm font-semibold">{inCall ? "Speaking with " + target : "Talk to an agent"}</p>
+          <p className="text-sm font-semibold">{inCall ? "Speaking with " + label(target) : "Talk to an agent"}</p>
           <p className="text-xs text-muted-foreground">{inCall
             ? recording ? "Microphone on" : busyTarget ? "Waiting for the agent to listen again" : "Ready for your turn"
             : voiceSupported ? available.length + " available in this room" : "Voice input is unavailable in this browser. Type a message below."}</p>
@@ -213,7 +255,7 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
           value={voiceTarget} disabled={recording || sending} className="h-8 w-auto max-w-full"
           onChange={e => inCall ? changeRoute([...route, e.target.value]) : setVoiceChoice(e.target.value)}>
           {!voiceTarget && <option value="">Choose an agent</option>}
-          {voiceTarget && !people.some(a => a.name === voiceTarget) && <option value={voiceTarget}>{voiceTarget} · unavailable</option>}
+          {voiceTarget && !people.some(a => a.name === voiceTarget) && <option value={voiceTarget}>{label(voiceTarget)} · unavailable</option>}
           {people.map(a => <option key={a.name} value={a.name} disabled={!a.listening && a.name !== voiceTarget}>
             {a.label}{inCall && a.name === callLead ? " · lead" : ""} · {a.status}
           </option>)}
@@ -228,13 +270,13 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
       </div>
       {voiceSupported && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {inCall && route.length > 1 && <Button type="button" variant="outline" size="sm" disabled={sending || recording}
-          onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft />Back to {route[route.length - 2]}</Button>}
+          onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft />Back to {label(route[route.length - 2])}</Button>}
         {inCall && route.length > 2 && target !== callLead && route[route.length - 2] !== callLead &&
           <Button type="button" variant="ghost" size="sm" disabled={sending || recording}
-            onClick={() => changeRoute([callLead])}>Return to lead · {callLead}</Button>}
+            onClick={() => changeRoute([callLead])}>Return to lead · {label(callLead)}</Button>}
         <span>{inCall
-          ? "Spoken turns post to this room. Replies from " + target + " play aloud."
-          : busyTarget ? "Waiting for " + voiceTarget + " to listen. You can choose another listening agent."
+          ? "Replies from " + label(target) + " play aloud. Say “switch to” followed by an agent’s name to hand over."
+          : busyTarget ? "Waiting for " + label(voiceTarget) + " to listen. You can choose another listening agent."
           : !available.length ? "Open an agent in this project and ask it to run /crossthreads listen."
           : "Browser speech recognition may process audio online. Your transcript goes to the room."}</span>
       </div>}
@@ -243,10 +285,11 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
       <NativeSelect aria-label="Address next message to" value={target} disabled={sending || recording}
         className="h-8 w-auto max-w-full" onChange={e => changeRoute([...route, e.target.value])}>
         <option value="">Everyone in the room</option>
+        {target && !people.some(a => a.name === target) && <option value={target}>{label(target)} · away</option>}
         {people.map(agent => <option key={agent.name} value={agent.name}>{agent.label} · {agent.status}</option>)}
       </NativeSelect>
       {route.length > 1 && <Button type="button" variant="ghost" size="sm" disabled={sending || recording}
-        onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft />Back to {route[route.length - 2] || "everyone"}</Button>}
+        onClick={() => changeRoute(route.slice(0, -1))}><ArrowLeft />Back to {label(route[route.length - 2]) || "everyone"}</Button>}
       {"speechSynthesis" in window && <Button type="button" size="sm" variant={readAloud ? "secondary" : "ghost"}
         className="ml-auto" aria-pressed={readAloud} disabled={loading} onClick={() => {
           cursor.current = latestId;
@@ -255,7 +298,7 @@ export function RoomComposer({ canUseModels = false, requestedVoice = "", room, 
     </div>}
     <div className="flex items-end gap-2">
       <Textarea value={draft} disabled={sending} onChange={e => setDraft(e.target.value)} rows={1}
-        placeholder={target ? "Message " + target + " in this room…" : "Message everyone…"} aria-label="Message"
+        placeholder={target ? "Message " + label(target) + " in this room…" : "Message everyone…"} aria-label="Message"
         className="min-h-9 flex-1 resize-y" onKeyDown={e => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
         }} />

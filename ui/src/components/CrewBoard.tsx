@@ -3,6 +3,7 @@ import { CheckCircle2, Circle, CircleDashed, CircleSlash, GitBranch, Loader2, Oc
 import { answerAgentRequest, updateRoomTask, type RoomTask, type TaskStatus } from "@/api";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/select";
+import { friendlyAgentText, useProjectAgentName } from "@/lib/projectAgents";
 import { cn } from "@/lib/utils";
 
 const ICON: Record<TaskStatus, React.ReactNode> = {
@@ -40,6 +41,7 @@ export function CrewBoard({
   onChanged: () => void;
   onError: (m: string) => void;
 }) {
+  const label = useProjectAgentName(room);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (tasks.length === 0) return null;
@@ -81,7 +83,7 @@ export function CrewBoard({
         <div key={`ask-${t.id}`} className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm">
           <div className="flex items-center gap-2 font-medium">
             <Play className="h-4 w-4 text-primary" />
-            {t.created_by} wants to start {TOOL_NAME[t.launch_tool ?? ""] ?? t.launch_tool} on this computer
+            {label(t.created_by)} wants to start {TOOL_NAME[t.launch_tool ?? ""] ?? t.launch_tool} on this computer
           </div>
           <p className="text-xs text-muted-foreground">
             For “{t.title}” in <span className="font-mono">{room}</span>. It opens in a terminal, joins this room and
@@ -101,7 +103,7 @@ export function CrewBoard({
         <Users className="h-3.5 w-3.5 text-muted-foreground" />
         <span className="font-medium">Crew</span>
         <span className="text-muted-foreground">
-          led by {leads.join(", ")} · {done}/{tasks.length} done
+          led by {leads.map(alias => label(alias)).join(", ")} · {done}/{tasks.length} done
         </span>
         <div className="ml-auto h-1.5 w-24 overflow-hidden rounded-full bg-muted">
           <div className="h-full bg-success transition-all" style={{ width: `${(done / tasks.length) * 100}%` }} />
@@ -110,9 +112,9 @@ export function CrewBoard({
       {latestResult && <div className="rounded-md border border-success/25 bg-success/5 px-3 py-2">
         <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <CheckCircle2 className="size-3.5 text-success" />
-          Latest result · {latestResult.owner || "Crew"} <span aria-label="returned to">→</span> {latestResult.created_by}
+          Latest result · {label(latestResult.owner) || "Crew"} <span aria-label="returned to">→</span> {label(latestResult.created_by)}
         </p>
-        <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm">{latestResult.result}</p>
+        <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm">{friendlyAgentText(latestResult.result, label)}</p>
       </div>}
       <ul className="space-y-1">
         {tasks.map((t) => (
@@ -138,12 +140,12 @@ export function CrewBoard({
                 <span className="shrink-0 text-[11px] text-warning">waiting for approval</span>
               )}
               <span className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
-                {t.owner || "unassigned"}
+                {label(t.owner) || "unassigned"}
               </span>
             </div>
             {open === t.id && (
               <div className="space-y-2 border-t px-3 py-2 text-xs">
-                {t.brief && <p className="whitespace-pre-wrap text-muted-foreground">{t.brief}</p>}
+                {t.brief && <p className="whitespace-pre-wrap text-muted-foreground">{friendlyAgentText(t.brief, label)}</p>}
                 {t.files.length > 0 && (
                   <p className="font-mono text-[11px] text-muted-foreground">{t.files.join("  ")}</p>
                 )}
@@ -163,7 +165,7 @@ export function CrewBoard({
                 {t.result && (
                   <p className="whitespace-pre-wrap">
                     <span className="font-medium">Result: </span>
-                    {t.result}
+                    {friendlyAgentText(t.result, label)}
                   </p>
                 )}
                 {canEdit && (
@@ -191,11 +193,11 @@ export function CrewBoard({
                       <option value="">unassigned</option>
                       {owners.map((o) => (
                         <option key={o} value={o}>
-                          {o}
+                          {label(o)}
                         </option>
                       ))}
                     </NativeSelect>
-                    <span className="text-muted-foreground">{t.id} · planned by {t.created_by}{t.device ? ` on ${t.device}` : ""}</span>
+                    <span className="text-muted-foreground">{t.id} · planned by {label(t.created_by)}{t.device ? ` on ${t.device}` : ""}</span>
                   </div>
                 )}
               </div>

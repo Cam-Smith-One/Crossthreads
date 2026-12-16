@@ -1122,7 +1122,7 @@ export async function getThreadHandoff(id: string, device?: string | null): Prom
   return data.markdown;
 }
 
-export type CrewTool = "claude-code" | "codex" | "gemini-cli";
+export type CrewTool = "claude-code" | "codex" | "gemini-cli" | "grok-build";
 
 export interface CrewLaunch {
   project: string;
@@ -1137,8 +1137,17 @@ export async function chooseProjectFolder(): Promise<string | null> {
   return result.folder;
 }
 
-export function crewSession(project: string, tool: CrewTool, lead: CrewTool, goal: string, runId: string, launch: boolean, partner: CrewTool) {
-  return rpc<CrewLaunch>({ op: "crew_session", project, tool, lead, goal, run_id: runId, launch, partner });
+export interface ProjectMember {
+  tool: CrewTool;
+  alias: string;
+  name: string;
+}
+
+export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean) {
+  return rpc<CrewLaunch>({
+    op: "crew_session", project, tool: member.tool, lead: lead.tool, roster,
+    alias: member.alias, lead_alias: lead.alias, goal, run_id: runId, launch,
+  });
 }
 
 export type RoomProviderId = "openrouter" | "vercel" | "local";
@@ -1158,3 +1167,10 @@ export const sendProviderTurn = (provider: RoomProviderId, room: string, text: s
 
 export const getRoomProviderModels = (provider: RoomProviderId, base_url?: string) =>
   rpc<{ models: string[] }>({ op: "room_provider_models", provider, base_url });
+
+export const gitCheckouts = (known: string[]) =>
+  rpc<{ folders: string[] }>({ op: "git_checkouts", known });
+export const gitHubRepositories = (page: number) =>
+  rpc<{ repositories: string[] }>({ op: "github_repositories", page });
+export const cloneGitRepository = (url: string, parent: string) =>
+  rpc<{ folder: string }>({ op: "git_clone", url, parent });

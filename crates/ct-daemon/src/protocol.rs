@@ -22,6 +22,27 @@ pub enum Mode {
     Hybrid,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrewMember {
+    pub tool: String,
+    pub alias: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrewSessionRequest {
+    pub project: String,
+    pub tool: String,
+    pub lead: String,
+    pub partner: Option<String>,
+    pub run_id: String,
+    pub goal: String,
+    pub launch: bool,
+    pub roster: Option<Vec<CrewMember>>,
+    pub alias: Option<String>,
+    pub lead_alias: Option<String>,
+}
+
 /// A request from a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -644,17 +665,8 @@ pub enum Request {
         expected_author: Option<String>,
         task_id: Option<String>,
     },
-    /// Check or open one interactive session of a local two-agent crew.
-    CrewSession {
-        project: String,
-        tool: String,
-        lead: String,
-        #[serde(default)]
-        partner: Option<String>,
-        run_id: String,
-        goal: String,
-        launch: bool,
-    },
+    /// Check or open one member of an interactive local crew.
+    CrewSession(CrewSessionRequest),
     /// Open a terminal on this computer running `tool` (`claude-code` or
     /// `codex`) to continue a thread: resuming its latest session when that
     /// was here in the same tool (unless `fresh`), else a new session briefed
@@ -681,6 +693,18 @@ pub enum Request {
     /// Folders on this computer recent sessions ran in, newest first, for
     /// starting a thread.
     RecentFolders,
+    GitCheckouts {
+        #[serde(default)]
+        known: Vec<String>,
+    },
+    #[serde(rename = "github_repositories")]
+    GitHubRepositories {
+        page: Option<u32>,
+    },
+    GitClone {
+        url: String,
+        parent: String,
+    },
     /// Turn background thread summaries (by the user's model) on or off.
     SetAutoStanding {
         on: bool,
@@ -827,6 +851,10 @@ pub enum Response {
         user_id: i64,
         reply_id: i64,
         text: String,
+    },
+    #[serde(rename = "github_repositories")]
+    GitHubRepositories {
+        repositories: Vec<String>,
     },
     ProjectFolder {
         folder: Option<String>,

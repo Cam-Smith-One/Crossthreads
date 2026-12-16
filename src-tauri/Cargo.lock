@@ -700,6 +700,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tiny_http",
+ "toml_edit 0.20.2",
  "url",
 ]
 

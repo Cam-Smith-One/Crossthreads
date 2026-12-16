@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ArrowRight, AudioLines, Check, Copy, Headphones, Radio, Send } from "lucide-react";
 import { postToRoom, type RoomView } from "@/api";
+import { useProjectAgentName } from "@/lib/projectAgents";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea, Input } from "@/components/ui/input";
@@ -13,6 +14,7 @@ import "./agent-desk.css";
 function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (message: string) => void }) {
   const [open, setOpen] = useState(false);
   const [roomId, setRoomId] = useState("");
+  const agentName = useProjectAgentName(roomId);
   const [lead, setLead] = useState("Claude");
   const [partners, setPartners] = useState("");
   const [goal, setGoal] = useState("");
@@ -79,7 +81,7 @@ function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (messag
         <label className="desk-field">Lead agent
           {roomId ? <NativeSelect value={lead} onChange={e => setLead(e.target.value)} disabled={busy}>
             {!validLead && <option value={lead}>Choose a listening agent</option>}
-            {listeners.map(a => <option key={a.name}>{a.name}</option>)}
+            {listeners.map(a => <option key={a.name} value={a.name}>{agentName(a.name)}</option>)}
           </NativeSelect> : <Input value={lead} onChange={e => setLead(e.target.value)} placeholder="Claude" />}
         </label>
         <label className="desk-field">Collaborators <span className="sr-only">(optional)</span>
@@ -93,7 +95,7 @@ function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (messag
             aria-pressed={chosen} disabled={busy} onClick={() => {
               setCopied(false);
               setPartners((chosen ? collaborators.filter(agent => agent.toLowerCase() !== name.toLowerCase()) : [...collaborators, name]).join(", "));
-            }}>{chosen && <Check />}{name}</Button>;
+            }}>{chosen && <Check />}{roomId ? agentName(name) : name}</Button>;
         })}
       </div>}
       <label className="desk-field">What should they work on?

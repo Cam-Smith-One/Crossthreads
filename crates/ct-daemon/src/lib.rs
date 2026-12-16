@@ -19,6 +19,7 @@ use ct_store::Store;
 
 pub mod federation;
 pub mod fluency;
+mod git_projects;
 pub mod glance;
 mod http;
 pub mod insights;
@@ -757,25 +758,7 @@ impl Daemon {
             Request::ChooseProjectFolder => launch::choose_project_folder()
                 .map(|folder| Response::ProjectFolder { folder })
                 .unwrap_or_else(err),
-            Request::CrewSession {
-                project,
-                tool,
-                lead,
-                partner,
-                run_id,
-                goal,
-                launch,
-            } => self
-                .crew_session(
-                    &project,
-                    &tool,
-                    &lead,
-                    partner.as_deref(),
-                    &run_id,
-                    &goal,
-                    launch,
-                )
-                .unwrap_or_else(err),
+            Request::CrewSession(request) => self.crew_session(&request).unwrap_or_else(err),
             Request::ThreadContinue {
                 id,
                 device,
@@ -792,7 +775,17 @@ impl Daemon {
             } => self
                 .move_thread(&id, device.as_deref(), to.as_deref(), tool.as_deref())
                 .unwrap_or_else(err),
-            Request::RecentFolders => self.recent_folders().unwrap_or_else(err),
+            Request::GitCheckouts { known } => self.git_checkouts(&known).unwrap_or_else(err),
+            Request::GitHubRepositories { page } => {
+                git_projects::github_repositories(page.unwrap_or(1)).unwrap_or_else(err)
+            }
+            Request::GitClone { url, parent } => {
+                git_projects::clone_repository(&url, &parent).unwrap_or_else(err)
+            }
+            Request::RecentFolders => self
+                .recent_folder_paths()
+                .map(|folders| Response::Folders { folders })
+                .unwrap_or_else(err),
             Request::SetAutoStanding { on } => self.set_auto_standing(on).unwrap_or_else(err),
             Request::ThreadSummarize { id } => self
                 .summarize_thread(&id)

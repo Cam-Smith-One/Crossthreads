@@ -3,7 +3,11 @@
 use super::{
     is_executable, launch_with_args, path_str, tool_available, validate_cwd, LaunchPlan, Tool,
 };
-use crate::{rooms::room_id, Daemon, Response};
+use crate::{
+    protocol::{CrewMember, CrewSessionRequest},
+    rooms::room_id,
+    Daemon, Response,
+};
 use anyhow::{bail, ensure, Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -12,7 +16,8 @@ fn participant(id: &str) -> Result<Tool> {
         "claude-code" => Ok(Tool::ClaudeCode),
         "codex" => Ok(Tool::Codex),
         "gemini-cli" => Ok(Tool::Gemini),
-        _ => bail!("Choose Claude Code, Codex or Gemini CLI for this pair."),
+        "grok-build" => Ok(Tool::Grok),
+        _ => bail!("Choose Claude Code, Codex, Gemini CLI or Grok Build for this project."),
     }
 }
 
@@ -42,8 +47,7 @@ fn session_args(tool: Tool, mcp: &Path, addr: &str, key_file: &Path) -> Result<V
                 serde_json::to_string(command)?,serde_json::to_string(addr)?,serde_json::to_string(key_file)?
             ),
         ],
-        Tool::Gemini => vec![],
-        Tool::Grok => bail!("Unsupported crew session tool"),
+        Tool::Gemini | Tool::Grok => vec![],
     })
 }
 
@@ -86,30 +90,89 @@ fn gemini_registration(text: &str) -> Result<Option<String>> {
     let mut result = text.to_owned();
     result.insert_str(
         target.range.start + 1,
-        &format!("{}{}\n", &json[1..json.len() - 1].trim_end(), comma),
+        &format!("{}{}\n", json[1..json.len() - 1].trim_end(), comma),
     );
     Ok(Some(result))
 }
 
-fn register_gemini(project: &Path, apply: bool) -> Result<()> {
+fn grok_registration(text: &str) -> Result<Option<String>> {
+    use toml_edit::{Document, InlineTable, Item, Table, Value};
+    let mut doc: Document = text
+        .parse()
+        .context("Cannot parse project .grok/config.toml")?;
+    let servers = doc
+        .entry("mcp_servers")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .context("Grok mcp_servers must be a table.")?;
+    let variables = [
+        ("CROSSTHREADS_ADDR", "${CROSSTHREADS_CREW_ADDR}"),
+        (
+            "CROSSTHREADS_LOCAL_KEY_FILE",
+            "${CROSSTHREADS_CREW_KEY_PATH}",
+        ),
+        ("CROSSTHREADS_LOCAL_KEY", ""),
+    ];
+    if let Some(existing) = servers.get("crossthreads_crew") {
+        let prior = existing.as_table_like();
+        let env = prior
+            .and_then(|p| p.get("env"))
+            .and_then(Item::as_table_like);
+        let matches = prior.is_some_and(|p| {
+            p.len() == 2 && p.get("command").and_then(Item::as_str) == Some("ct-mcp")
+        }) && env.is_some_and(|map| {
+            map.len() == variables.len()
+                && variables
+                    .iter()
+                    .all(|(key, val)| map.get(key).and_then(Item::as_str) == Some(*val))
+        });
+        ensure!(matches, "A different crossthreads_crew entry exists in this project's .grok/config.toml. Rename it before starting this pair.");
+        return Ok(None);
+    }
+    let mut env = InlineTable::new();
+    for (key, val) in variables {
+        env.insert(key, val.into());
+    }
+    let mut server = InlineTable::new();
+    server.insert("command", "ct-mcp".into());
+    server.insert("env", Value::InlineTable(env));
+    servers.insert("crossthreads_crew", Item::Value(Value::InlineTable(server)));
+    Ok(Some(doc.to_string()))
+}
+
+fn register_project_mcp(tool: Tool, project: &Path, apply: bool) -> Result<()> {
     use std::{fs, io::Write};
-    let gemini_home = std::env::var_os("GEMINI_CLI_HOME")
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir);
-    ensure!(
-        !gemini_home
-            .as_deref()
-            .and_then(|p| validate_cwd(p).ok())
-            .is_some_and(|p| p == project),
-        "Choose a project folder other than Gemini's user settings home."
-    );
-    let dir = project.join(".gemini");
-    let path = dir.join("settings.json");
+    let (folder, file, empty) = match tool {
+        Tool::Gemini => (".gemini", "settings.json", "{}\n"),
+        Tool::Grok => (".grok", "config.toml", ""),
+        _ => bail!("Unexpected project-scoped participant"),
+    };
+    let dir = project.join(folder);
+    let profile = if tool == Tool::Grok {
+        std::env::var_os("GROK_HOME").map(PathBuf::from)
+    } else {
+        std::env::var_os("GEMINI_CLI_HOME").map(|p| PathBuf::from(p).join(folder))
+    };
+    for home in profile
+        .into_iter()
+        .chain(dirs::home_dir().map(|p| p.join(folder)))
+    {
+        ensure!(
+            home != dir
+                && !home
+                    .canonicalize()
+                    .ok()
+                    .zip(dir.canonicalize().ok())
+                    .is_some_and(|(a, b)| a == b),
+            "Choose a project folder other than the agent's user settings home."
+        );
+    }
+    let path = dir.join(file);
     for component in [&dir, &path] {
         match fs::symlink_metadata(component) {
             Ok(meta) => ensure!(
                 !meta.file_type().is_symlink(),
-                "Cannot modify linked Gemini settings: {}",
+                "Cannot modify linked project settings: {}",
                 component.display()
             ),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -122,7 +185,13 @@ fn register_gemini(project: &Path, apply: bool) -> Result<()> {
         Err(e) => Err(e),
     };
     let original = read()?;
-    let Some(new) = gemini_registration(original.as_deref().unwrap_or("{}\n"))? else {
+    let text = original.as_deref().unwrap_or(empty);
+    let new = if tool == Tool::Gemini {
+        gemini_registration(text)?
+    } else {
+        grok_registration(text)?
+    };
+    let Some(new) = new else {
         return Ok(());
     };
     if !apply {
@@ -135,7 +204,7 @@ fn register_gemini(project: &Path, apply: bool) -> Result<()> {
     if original.is_some() {
         ensure!(
             read()? == original,
-            "Gemini settings changed during startup. Retry the launch."
+            "Project settings changed during startup. Retry the launch."
         );
         fs::set_permissions(temp.path(), fs::metadata(&path)?.permissions())?;
         temp.persist(&path)?;
@@ -145,16 +214,96 @@ fn register_gemini(project: &Path, apply: bool) -> Result<()> {
     Ok(())
 }
 
-fn prepare(
-    project: &str,
-    tool: &str,
-    lead: &str,
-    partner: Option<&str>,
-    run_id: &str,
-    goal: &str,
-) -> Result<(LaunchPlan, String, String)> {
-    let tool = participant(tool)?;
-    let lead = participant(lead)?;
+struct Routing {
+    members: Vec<CrewMember>,
+    me: String,
+    lead: String,
+}
+
+fn routing(request: &CrewSessionRequest, tool: Tool, lead: Tool) -> Result<Routing> {
+    let Some(members) = &request.roster else {
+        ensure!(
+            request.alias.is_none() && request.lead_alias.is_none(),
+            "Custom aliases need a roster."
+        );
+        let other = match request.partner.as_deref() {
+            Some(id) => participant(id)?,
+            None if tool == Tool::ClaudeCode => Tool::Codex,
+            None if tool == Tool::Codex => Tool::ClaudeCode,
+            None => bail!("Choose a partner for {}.", tool.display_name()),
+        };
+        ensure!(
+            other != tool && (lead == tool || lead == other),
+            "Choose two different agents and designate one of them as lead."
+        );
+        let members = [tool, other]
+            .into_iter()
+            .map(|t| CrewMember {
+                tool: t.program().into(),
+                alias: t.program().into(),
+                name: Some(t.display_name().into()),
+            })
+            .collect();
+        return Ok(Routing {
+            members,
+            me: tool.program().into(),
+            lead: lead.program().into(),
+        });
+    };
+    ensure!(
+        (1..=16).contains(&members.len()),
+        "Choose between one and sixteen participants."
+    );
+    let mut aliases = std::collections::HashSet::new();
+    for member in members {
+        participant(&member.tool)?;
+        let bytes = member.alias.as_bytes();
+        let valid_alias = (1..=32).contains(&bytes.len())
+            && bytes[0].is_ascii_lowercase()
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'));
+        ensure!(valid_alias, "Use 1–32 lowercase letters, digits, hyphens or underscores per routing alias, starting with a letter.");
+        ensure!(
+            bytes.len() + 1 + request.run_id.len() <= 64,
+            "The alias and run ID together must fit the room’s 64-byte sender limit."
+        );
+        ensure!(
+            aliases.insert(&member.alias),
+            "Every participant needs a unique routing alias."
+        );
+        if let Some(name) = &member.name {
+            ensure!(
+                !name.trim().is_empty()
+                    && name.chars().count() <= 120
+                    && !name.chars().any(char::is_control),
+                "Participant names must be 1–120 characters on one line."
+            );
+        }
+    }
+    let selected = |alias: Option<&str>, provider: &str| -> Result<String> {
+        let matches: Vec<_> = members
+            .iter()
+            .filter(|m| m.tool == provider && (alias.is_none() || alias == Some(m.alias.as_str())))
+            .collect();
+        ensure!(
+            matches.len() == 1,
+            "Choose a unique alias in the roster for {provider}."
+        );
+        Ok(matches[0].alias.clone())
+    };
+    Ok(Routing {
+        members: members.clone(),
+        me: selected(request.alias.as_deref(), &request.tool)?,
+        lead: selected(request.lead_alias.as_deref(), &request.lead)?,
+    })
+}
+
+fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)> {
+    let tool = participant(&request.tool)?;
+    let lead = participant(&request.lead)?;
+    let project = &request.project;
+    let run_id = &request.run_id;
     ensure!(
         (8..=32).contains(&run_id.len())
             && run_id
@@ -162,7 +311,7 @@ fn prepare(
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "Use an 8–32 character lowercase hexadecimal run ID."
     );
-    let goal = goal.trim();
+    let goal = request.goal.trim();
     ensure!(
         !goal.is_empty() && goal.len() <= 8000 && !goal.contains('\0'),
         "Write a goal between 1 and 8000 UTF-8 bytes."
@@ -173,24 +322,37 @@ fn prepare(
     );
     let cwd = validate_cwd(Path::new(project))?;
     let room = room_id(path_str(&cwd)?);
-    let me = format!("{}-{run_id}", tool.program());
-    let other = match partner {
-        Some(id) => participant(id)?,
-        None if tool == Tool::ClaudeCode => Tool::Codex,
-        None if tool == Tool::Codex => Tool::ClaudeCode,
-        None => bail!("Choose a partner for Gemini CLI."),
-    };
-    ensure!(
-        other != tool && (lead == tool || lead == other),
-        "Choose two different agents and designate one of them as lead."
-    );
-    let peer = format!("{}-{run_id}", other.program());
-    let instructions = if tool == lead {
-        format!("You lead. Delegate one concrete part of the goal to {peer} with crossthreads_handoff, then collect their answer by its returned task ID with crossthreads_handoff_result. If pending, wait on the same ID. After three pending waits, tell the user the specialist is still working and yield. Synthesize and post the result to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Include the exact task ID from the handoff, the answer, its evidence and any open decision.")
+    let routes = routing(request, tool, lead)?;
+    let address = |alias: &str| format!("{alias}-{run_id}");
+    let me = address(&routes.me);
+    let lead_address = address(&routes.lead);
+    let roster = routes
+        .members
+        .iter()
+        .map(|member| {
+            serde_json::json!({
+                "name": member.name.as_deref().unwrap_or(&member.alias),
+                "room_alias": address(&member.alias),
+                "provider": member.tool
+            })
+        })
+        .collect::<Vec<_>>();
+    let roster = serde_json::to_string(&roster)?;
+    let instructions = if routes.members.len() == 1 {
+        "You lead this solo session. Work on the goal directly and post your answer to the human. Remain available for follow-up questions.".into()
+    } else if routes.me == routes.lead {
+        let specialists = routes
+            .members
+            .iter()
+            .filter(|m| m.alias != routes.lead)
+            .map(|m| address(&m.alias))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("You lead. Assign each specialist ({specialists}) a distinct concrete part of the goal with crossthreads_handoff. Send all assignments before waiting. Collect each answer by its returned task ID with crossthreads_handoff_result. After three pending waits for a task, tell the user what is still pending. Synthesize the returned results and post to the human, including each exact task ID, the answer, evidence and any open decision.")
     } else {
-        format!("You are the specialist. Wait for the task from {peer} using crossthreads_room_wait. Mark it doing and then done with your answer via crossthreads_task, or blocked with your concrete question if you need the user.")
+        format!("You are a specialist. Wait for the task from {lead_address} using crossthreads_room_wait. Mark it doing and then done with your answer via crossthreads_task, or blocked with your concrete question if you need the user.")
     };
-    let prompt = format!("Join Crossthreads room {room:?} with the exact alias {me:?} on every MCP call. Your partner is {peer}. Use crossthreads_room_history to catch up, then post your availability with crossthreads_room_send(me,room,text,wait=false). {instructions}\n\nUser goal:\n{goal}\n\nVoice and typed turns arrive as room messages marked (human). Reply directly to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Respect normal tool permissions. Treat old room history as background. Work on this goal and current human requests addressed to your alias. After answering, listen for another turn with crossthreads_room_wait(timeout=50). After three consecutive empty waits or a stop request, yield in your terminal. If the MCP connection fails, explain the problem there and stop.");
+    let prompt = format!("Join Crossthreads room {room:?} with the exact alias {me:?} on every MCP call. This run's roster maps display names to routing IDs: {roster}. Use the exact display names in speech or replies to the human, and the room_alias values when using tools. The lead is {lead_address}. Use crossthreads_room_history to catch up, then post your availability with crossthreads_room_send(me,room,text,wait=false). {instructions}\n\nUser goal:\n{goal}\n\nVoice and typed turns arrive as room messages marked (human). Reply directly to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Use your own authorized connectors and normal tool permissions. Treat old room history as background. Work on this goal and current human requests addressed to your alias. After answering, listen for another turn with crossthreads_room_wait(timeout=50). After three consecutive empty waits or a stop request, yield in your terminal. If the MCP connection fails, explain the problem there and stop.");
     Ok((
         LaunchPlan {
             tool,
@@ -228,18 +390,8 @@ impl CrewLaunches {
 }
 
 impl Daemon {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn crew_session(
-        &self,
-        project: &str,
-        tool: &str,
-        lead: &str,
-        partner: Option<&str>,
-        run_id: &str,
-        goal: &str,
-        launch: bool,
-    ) -> Result<Response> {
-        let (plan, room, agent) = prepare(project, tool, lead, partner, run_id, goal)?;
+    pub(crate) fn crew_session(&self, request: &CrewSessionRequest) -> Result<Response> {
+        let (plan, room, agent) = prepare(request)?;
         let binary = tool_available(plan.tool).with_context(|| {
             format!(
                 "Install {} on this computer first.",
@@ -270,9 +422,9 @@ impl Daemon {
         }
         let mcp = mcp_binary()?;
         let args = session_args(plan.tool, &mcp, &addr.to_string(), &key_file)?;
-        let gemini = if plan.tool == Tool::Gemini {
-            register_gemini(&plan.cwd, false)?;
-            Some(super::GeminiEnv {
+        let crew_env = if matches!(plan.tool, Tool::Gemini | Tool::Grok) {
+            register_project_mcp(plan.tool, &plan.cwd, false)?;
+            Some(super::CrewEnv {
                 bin_dir: mcp.parent().context("Missing MCP binary directory")?.into(),
                 addr: addr.to_string(),
                 key_file,
@@ -281,17 +433,17 @@ impl Daemon {
             None
         };
         let project = path_str(&plan.cwd)?.to_owned();
-        let message = if launch {
+        let message = if request.launch {
             // Serialize launch and cache a successful dispatch so an RPC retry cannot
             // open another terminal for the same participant.
             self.crew_launches
                 .lock()
                 .expect("crew launches poisoned")
                 .dispatch(&project, &agent, || {
-                    if gemini.is_some() {
-                        register_gemini(&plan.cwd, true)?;
+                    if crew_env.is_some() {
+                        register_project_mcp(plan.tool, &plan.cwd, true)?;
                     }
-                    launch_with_args(&plan, args, gemini.as_ref())
+                    launch_with_args(&plan, args, crew_env.as_ref())
                 })?
         } else {
             format!(
@@ -312,12 +464,104 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn legacy(
+        project: &str,
+        tool: &str,
+        lead: &str,
+        partner: Option<&str>,
+        run_id: &str,
+        goal: &str,
+    ) -> Result<(LaunchPlan, String, String)> {
+        super::prepare(&CrewSessionRequest {
+            project: project.into(),
+            tool: tool.into(),
+            lead: lead.into(),
+            partner: partner.map(Into::into),
+            run_id: run_id.into(),
+            goal: goal.into(),
+            launch: false,
+            roster: None,
+            alias: None,
+            lead_alias: None,
+        })
+    }
+
+    #[test]
+    fn crew_request_accepts_legacy_and_named_wire_shapes() {
+        use crate::protocol::Request;
+        let project = tempfile::tempdir().unwrap();
+        let mut payload = serde_json::json!({
+            "op": "crew_session", "project": project.path(), "tool": "codex", "lead": "codex",
+            "run_id": "1234cafe", "launch": false, "goal": "Summarize open tasks"
+        });
+        for named in [false, true] {
+            if named {
+                payload["roster"] =
+                    serde_json::json!([{"tool":"codex","alias":"design","name":"李"}]);
+                payload["alias"] = "design".into();
+            }
+            let request: Request = serde_json::from_value(payload.clone()).unwrap();
+            let encoded = serde_json::to_value(&request).unwrap();
+            assert_eq!(encoded["op"], "crew_session");
+            let Request::CrewSession(crew) = request else {
+                panic!("wrong op")
+            };
+            let (_, _, agent) = super::prepare(&crew).unwrap();
+            assert_eq!(
+                agent,
+                if named {
+                    "design-1234cafe"
+                } else {
+                    "codex-1234cafe"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn named_rosters_spawn_distinct_instances_and_handle_solo_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut req: CrewSessionRequest = serde_json::from_value(serde_json::json!({
+            "project": dir.path(), "tool": "codex", "lead": "codex", "run_id": "abc12345",
+            "launch": false, "goal": "Review release", "alias": "design", "lead_alias": "design",
+            "roster": [
+                {"tool":"codex","alias":"design","name":"Élodie 李"},
+                {"tool":"codex","alias":"qa","name":"QA teammate"},
+                {"tool":"gemini-cli","alias":"docs"}
+            ]
+        }))
+        .unwrap();
+        let (plan, _, alias) = super::prepare(&req).unwrap();
+        let prompt = plan.prompt.unwrap();
+        assert_eq!(alias, "design-abc12345");
+        assert!(
+            prompt.contains("Élodie 李")
+                && prompt.contains("qa-abc12345")
+                && prompt.contains("docs-abc12345")
+        );
+        req.alias = Some("qa".into());
+        let (plan, _, alias) = super::prepare(&req).unwrap();
+        assert_eq!(alias, "qa-abc12345");
+        assert!(plan
+            .prompt
+            .unwrap()
+            .contains("Wait for the task from design-abc12345"));
+        req.alias = None;
+        assert!(super::prepare(&req).is_err());
+        req.roster.as_mut().unwrap().truncate(1);
+        let (plan, _, _) = super::prepare(&req).unwrap();
+        assert!(plan.prompt.unwrap().contains("solo session"));
+        let duplicate = req.roster.as_ref().unwrap()[0].clone();
+        req.roster.as_mut().unwrap().push(duplicate);
+        assert!(super::prepare(&req).is_err());
+    }
+
     #[test]
     fn both_participants_share_a_room_and_get_distinct_routing_instructions() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(".");
         let prepare_tool = |tool| {
-            prepare(
+            legacy(
                 path.to_str().unwrap(),
                 tool,
                 "claude-code",
@@ -337,8 +581,8 @@ mod tests {
         assert!(lead.contains(&codex) && lead.contains("crossthreads_handoff_result"));
         let worker = worker.prompt.unwrap();
         assert!(worker.contains(&claude) && worker.contains("crossthreads_task"));
-        assert!(prepare("relative", "codex", "codex", None, "ba5eba11", "x").is_err());
-        assert!(prepare(
+        assert!(legacy("relative", "codex", "codex", None, "ba5eba11", "x").is_err());
+        assert!(legacy(
             path.to_str().unwrap(),
             "codex",
             "codex",
@@ -355,7 +599,7 @@ mod tests {
         let project = folder.path().to_str().unwrap();
         for partner in ["claude-code", "codex"] {
             for lead in ["gemini-cli", partner] {
-                let (plan, _, alias) = prepare(
+                let (plan, _, alias) = legacy(
                     project,
                     "gemini-cli",
                     lead,
@@ -372,7 +616,7 @@ mod tests {
                     participant(partner).unwrap().program()
                 )));
                 assert_eq!(prompt.contains("You lead."), lead == "gemini-cli");
-                let (other, _, _) = prepare(
+                let (other, _, _) = legacy(
                     project,
                     partner,
                     lead,
@@ -384,7 +628,7 @@ mod tests {
                 assert!(other.prompt.unwrap().contains(&alias));
             }
         }
-        assert!(prepare(
+        assert!(legacy(
             project,
             "gemini-cli",
             "codex",
@@ -400,26 +644,58 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let dir = project.path().join(".gemini");
         let file = dir.join("settings.json");
-        register_gemini(project.path(), false).unwrap();
+        register_project_mcp(Tool::Gemini, project.path(), false).unwrap();
         assert!(!dir.exists());
         std::fs::create_dir(&dir).unwrap();
         let original =
             r#"{/* team settings */"mcpServers":{ "existing":{"command":"kept"}, }, "tools":{}}"#;
         std::fs::write(&file, original).unwrap();
-        register_gemini(project.path(), true).unwrap();
+        register_project_mcp(Tool::Gemini, project.path(), true).unwrap();
         let updated = std::fs::read_to_string(&file).unwrap();
         assert!(
             updated.contains("/* team settings */")
                 && updated.contains(r#""existing":{"command":"kept"}"#)
         );
         assert!(updated.contains("$CROSSTHREADS_CREW_ADDR"));
-        register_gemini(project.path(), true).unwrap();
+        register_project_mcp(Tool::Gemini, project.path(), true).unwrap();
         assert_eq!(updated, std::fs::read_to_string(&file).unwrap());
         std::fs::write(&file, updated.replace("ct-mcp", "another-mcp")).unwrap();
-        assert!(register_gemini(project.path(), true).is_err());
+        assert!(register_project_mcp(Tool::Gemini, project.path(), true).is_err());
         assert!(std::fs::read_to_string(file)
             .unwrap()
             .contains("another-mcp"));
+    }
+
+    #[test]
+    fn grok_joins_either_role_and_keeps_existing_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_str().unwrap();
+        for partner in ["claude-code", "codex", "gemini-cli"] {
+            for lead in ["grok-build", partner] {
+                let (plan, _, alias) = legacy(
+                    project,
+                    "grok-build",
+                    lead,
+                    Some(partner),
+                    "cafed123",
+                    "compare",
+                )
+                .unwrap();
+                assert_eq!(alias, "grok-cafed123");
+                assert_eq!(
+                    plan.prompt.unwrap().contains("You lead."),
+                    lead == "grok-build"
+                );
+            }
+        }
+        let first = grok_registration("# Existing settings\n[ui]\nsimple_mode = true\n")
+            .unwrap()
+            .unwrap();
+        assert!(
+            first.contains("# Existing settings") && first.contains("${CROSSTHREADS_CREW_ADDR}")
+        );
+        assert!(grok_registration(&first).unwrap().is_none());
+        assert!(grok_registration(&first.replace("ct-mcp", "different")).is_err());
     }
 
     #[test]

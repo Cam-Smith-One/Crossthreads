@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bell, BellRing, PhoneIncoming } from "lucide-react";
 import type { RoomView } from "@/api";
+import { friendlyAgentText, useProjectAgentName } from "@/lib/projectAgents";
 import { pendingCalls } from "@/lib/incomingCalls";
 import { Button } from "@/components/ui/button";
 
@@ -40,6 +41,7 @@ export function IncomingCalls({ rooms, canApprove, onAnswer }: {
   const next = enabled && visible && !busy && !quiet
     ? available.find(call => call.key === ringingKey) ?? available[0]
     : undefined;
+  const label = useProjectAgentName(next?.room || "");
   useEffect(() => { if (next) setRingingKey(next.key); }, [next?.key]);
 
   useEffect(() => {
@@ -127,10 +129,10 @@ export function IncomingCalls({ rooms, canApprove, onAnswer }: {
     {next && createPortal(<aside role="region" aria-label="Incoming agent call" className="fixed inset-x-3 bottom-20 z-50 mx-auto max-w-sm rounded-xl border border-primary/40 bg-background p-4 shadow-2xl md:inset-x-auto md:bottom-6 md:right-6">
       <div aria-live="polite" aria-atomic="true">
         <div className="flex items-center gap-2 text-xs font-medium text-primary"><PhoneIncoming className="size-4" /> Incoming agent call</div>
-        <h2 className="mt-2 break-words text-lg font-semibold">{next.caller} is calling</h2>
+        <h2 className="mt-2 break-words text-lg font-semibold">{label(next.caller)} is calling</h2>
         <p className="break-words text-xs text-muted-foreground">{next.label}</p>
         <p className="mt-3 line-clamp-2 break-words text-sm font-medium">{next.title}</p>
-        <p className="mt-1 line-clamp-3 break-words text-sm text-muted-foreground">{next.reason}</p>
+        <p className="mt-1 line-clamp-3 break-words text-sm text-muted-foreground">{friendlyAgentText(next.reason, label)}</p>
       </div>
       <div className="mt-4 flex gap-2">
         <Button size="sm" onClick={() => finish(true)}>Open room</Button>

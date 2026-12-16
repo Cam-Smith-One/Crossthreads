@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Home as HomeIcon,
+  FolderGit2,
   Laptop,
   Menu,
   Moon,
@@ -77,9 +78,19 @@ export function App() {
   const [agentAsks, setAgentAsks] = useState(0);
   const [weeklyUnseen, setWeeklyUnseen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem("ct-nav-expanded") !== "true"; } catch { return false; }
+    try { return localStorage.getItem("ct-nav-expanded") === "false"; } catch { return false; }
   });
   const [navOpen, setNavOpen] = useState(false);
+  const [railHovered, setRailHovered] = useState(false);
+  const compactRail = collapsed && !railHovered;
+  useEffect(() => {
+    if (!navOpen) return;
+    function dismiss(e: KeyboardEvent) {
+      if (e.key === "Escape") setNavOpen(false);
+    }
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [navOpen]);
   const [nudgeDismissed, setNudgeDismissed] = useState(() => {
     try {
       return localStorage.getItem("ct-setup-nudge") === "dismissed";
@@ -173,6 +184,7 @@ export function App() {
   }
 
   function toggleRail() {
+    setRailHovered(false);
     setCollapsed(!collapsed);
     try { localStorage.setItem("ct-nav-expanded", String(collapsed)); } catch { /* Storage is optional. */ }
   }
@@ -218,7 +230,7 @@ export function App() {
       <nav className="ct-rail" aria-label={drawer ? "Workspace menu" : "Workspace navigation"}>
         {links.map(([p, icon, label, extra]) => {
           const current = p === "insights" ? page === p && sub === "weekly" : active(p);
-          const link = <a href={p === "insights" ? "#/insights/weekly" : `#/${p}`} aria-label={label}
+          const link = <a onClick={() => { if (drawer) setNavOpen(false); }} href={p === "insights" ? "#/insights/weekly" : `#/${p}`} aria-label={label}
             aria-current={current ? "page" : undefined} className={cn("ct-nav-item", p === "insights" && "ct-nav-divider")}>
             <span className="ct-nav-icon">{icon}{compact && extra && <i className="ct-nav-indicator" />}</span>
             {!compact && <><span className="ct-nav-label">{label}</span>{extra}</>}
@@ -232,13 +244,21 @@ export function App() {
             <span className="ct-nav-icon">{theme === "dark" ? <Sun /> : <Moon />}</span>
             {!compact && <span className="ct-nav-label">{theme === "dark" ? "Light mode" : "Dark mode"}</span>}
           </button>
-          {!drawer && <button type="button" className="ct-nav-item" onClick={toggleRail} aria-expanded={!compact}
-            aria-label={compact ? "Expand navigation" : "Collapse navigation"} title={compact ? "Expand navigation" : "Collapse navigation"}>
-            <span className="ct-nav-icon">{compact ? <PanelLeftOpen /> : <PanelLeftClose />}</span>
-            {!compact && <span className="ct-nav-label">Collapse</span>}
+          {drawer && <button type="button" className="ct-nav-item" onClick={() => setNavOpen(false)}>
+            <span className="ct-nav-icon"><PanelLeftClose /></span>Close menu
           </button>}
         </div>
       </nav>
+      {!compact && rooms?.some(r => r.room.includes("/") || r.room.startsWith("root:") || r.room.startsWith("path:")) && <details open className="ct-project-list">
+        <summary>Projects</summary>
+        {rooms.filter(r => r.room.includes("/") || r.room.startsWith("root:") || r.room.startsWith("path:")).map(r => {
+          const waiting = (r.tasks ?? []).filter(t => t.status === "blocked").length;
+          return <a key={r.room} href={"#/rooms/" + encodeURIComponent(r.room)} onClick={() => { if (drawer) setNavOpen(false); }}
+            title={r.room} aria-label={r.label + (waiting ? ", " + waiting + " blocked tasks" : "")}>
+            <FolderGit2 size={15} /><span>{r.label}</span>{waiting > 0 && <small>{waiting}</small>}
+          </a>;
+        })}
+      </details>}
       {!compact && status && <a className="ct-nav-footer" href={phone ? "#/threads" : "#/settings/index"}>{status.conversations.toLocaleString()} sessions · {status.tools?.length ?? 0} tools</a>}
     </div>;
   }
@@ -281,11 +301,13 @@ export function App() {
     <TooltipProvider delayDuration={300}>
       <div className="ct-workspace flex h-full">
         {/* Sidebar: fixed on desktop, a drawer on narrow screens. */}
-        <aside className="ct-nav-region hidden shrink-0 md:block" data-compact={collapsed}>{sidebar(collapsed)}</aside>
+        <aside id="workspace-navigation" className="ct-nav-region hidden shrink-0 md:block" data-compact={compactRail}
+          onPointerEnter={e => { if (e.pointerType === "mouse") setRailHovered(true); }}
+          onPointerLeave={() => setRailHovered(false)}>{sidebar(compactRail)}</aside>
         {navOpen && (
           <div className="fixed inset-0 z-40 md:hidden" onClick={() => setNavOpen(false)}>
             <div className="absolute inset-0 bg-black/40" />
-            <aside className="absolute inset-y-0 left-0 w-64 border-r bg-sidebar" onClick={(e) => e.stopPropagation()}>
+            <aside id="mobile-navigation" className="absolute inset-y-0 left-0 w-64 overflow-y-auto border-r bg-sidebar" onClick={(e) => e.stopPropagation()}>
               {sidebar(false, true)}
             </aside>
           </div>
@@ -293,6 +315,11 @@ export function App() {
 
         <main className="ct-workspace-main relative min-w-0 flex-1 overflow-y-auto pb-20 md:pb-0">
           <header className="ct-toolbar">
+            <button type="button" className="ct-menu-toggle" aria-controls="workspace-navigation" aria-expanded={!compactRail}
+              title={collapsed ? "Keep navigation expanded" : "Collapse navigation"} onClick={toggleRail}>
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+              {collapsed ? "Expand menu" : "Collapse menu"}
+            </button>
             <a href="#/search" className="ct-search-jump" aria-label="Search Crossthreads" onClick={() => {
               if (page === "search") document.querySelector<HTMLInputElement>('main input:not([type="date"])')?.focus();
             }}><SearchIcon size={16} /> Search Crossthreads <kbd>/</kbd></a>
@@ -300,7 +327,7 @@ export function App() {
             {localDevice && <span className="ct-device"><Laptop size={14} />{localDevice}</span>}
           </header>
           <div className="sticky top-0 z-30 flex items-center gap-2 border-b bg-background/80 px-4 py-2 backdrop-blur md:hidden">
-            <Button variant="ghost" size="icon-sm" onClick={() => setNavOpen(true)} aria-label="Menu">
+            <Button variant="ghost" size="icon-sm" onClick={() => setNavOpen(true)} aria-label="Open navigation menu" aria-expanded={navOpen} aria-controls="mobile-navigation">
               <Menu />
             </Button>
             <img src="/mark.png" alt="" className="h-5 w-5" />
