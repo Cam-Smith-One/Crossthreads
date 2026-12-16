@@ -453,8 +453,12 @@ fn worktree_dir(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
     let name = root.file_name()?.to_string_lossy().into_owned();
     let hash = Sha256::digest(root.to_string_lossy().as_bytes());
     let short: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    Some(worktree_base()?.join(format!("{name}-{short}")).join(id))
+}
+
+fn worktree_base() -> Option<std::path::PathBuf> {
     // CROSSTHREADS_WORKTREES moves them elsewhere (an absolute folder).
-    let base = std::env::var_os("CROSSTHREADS_WORKTREES")
+    std::env::var_os("CROSSTHREADS_WORKTREES")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
@@ -463,8 +467,7 @@ fn worktree_dir(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
                     .join("crossthreads")
                     .join("worktrees"),
             )
-        })?;
-    Some(base.join(format!("{name}-{short}")).join(id))
+        })
 }
 
 /// A task id is `tk_` and hex: safe in a path and a branch name.

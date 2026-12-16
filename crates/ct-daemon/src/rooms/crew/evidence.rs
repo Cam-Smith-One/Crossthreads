@@ -65,6 +65,25 @@ fn git_path(dir: &Path, query: &str) -> Result<PathBuf> {
     Ok(std::fs::canonicalize(dir.join(path))?)
 }
 
+// A fresh browser may know only the repository ID. Recover the owning checkout
+// from Git's local worktree registrations, including linked project checkouts.
+fn registered_project(task: &ct_store::RoomTask, device: &str) -> Option<PathBuf> {
+    if task.worktree_device != device {
+        return None;
+    }
+    let path = Path::new(&task.worktree);
+    let base = super::worktree_base()?.canonicalize().ok()?;
+    let actual = path.canonicalize().ok()?;
+    if actual.parent()?.parent()? != base || actual.file_name()?.to_str()? != task.id {
+        return None;
+    }
+    let list = git(&actual, &["worktree", "list", "--porcelain", "-z"]).ok()?;
+    list.split('\0')
+        .filter_map(|field| field.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .find(|root| worktree_dir(root, &task.id).as_deref() == Some(path))
+}
+
 impl Daemon {
     pub(crate) fn task_changes(
         &self,
@@ -85,6 +104,7 @@ impl Daemon {
         let selected = project
             .map(PathBuf::from)
             .or(direct_checkout)
+            .or_else(|| registered_project(&task, &self.device_name()))
             .or_else(|| self.room_folder(&room))
             .or_else(|| {
                 room.strip_prefix(ct_core::repo::PATH_PREFIX)

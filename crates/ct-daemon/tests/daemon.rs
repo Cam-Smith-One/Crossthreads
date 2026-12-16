@@ -2819,6 +2819,15 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
             "start",
         ],
     );
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/team/api.git",
+        ],
+    );
     let wt_base = tmp.path().join("worktrees");
     std::env::set_var("CROSSTHREADS_WORKTREES", &wt_base);
     let room = git(&repo, &["rev-parse", "--show-toplevel"]);
@@ -2886,6 +2895,19 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
         create,
         open: false,
     };
+    let project_key = ct_daemon::rooms::room_id(&room);
+    assert_ne!(project_key, room);
+    let Response::TaskChanges(reopened) = d.handle(Request::TaskChanges {
+        project: None,
+        room: project_key,
+        id: id.clone(),
+        create: false,
+        open: false,
+    }) else {
+        panic!("expected worktree evidence from the project permalink");
+    };
+    assert_eq!(reopened.project.as_deref(), Some(room.as_str()));
+    assert_eq!(reopened.branch.as_deref(), Some(branch.as_str()));
     let base = git(&repo, &["rev-parse", "HEAD"]);
     std::fs::write(path.join("feature.txt"), "committed implementation\n").unwrap();
     git(&path, &["add", "feature.txt"]);
