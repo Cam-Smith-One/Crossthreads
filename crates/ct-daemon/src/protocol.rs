@@ -502,6 +502,10 @@ pub enum Request {
         room: String,
         enabled: Option<bool>,
     },
+    LocalSpeechStatus,
+    TranscribeLocalSpeech {
+        wav: String,
+    },
     GrokBotStatus,
     GrokBotConfigure {
         url: String,
@@ -960,6 +964,12 @@ pub enum Response {
         room: String,
         enabled: bool,
         author: String,
+    },
+    LocalSpeechStatus {
+        available: bool,
+    },
+    LocalSpeechTranscript {
+        text: String,
     },
     GrokBotStatus {
         url: String,

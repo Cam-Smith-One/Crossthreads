@@ -28,6 +28,7 @@ pub mod insights;
 pub mod launch;
 pub mod live;
 pub mod local_auth;
+mod local_speech;
 pub mod optimize;
 pub mod pairing;
 pub mod phone;
@@ -604,6 +605,10 @@ impl Daemon {
             Request::RoomTasks { room } => text_or_err(self.room_board(&room)),
             Request::GrokBotRoom { room, enabled } => {
                 self.grok_room(&room, enabled).unwrap_or_else(err)
+            }
+            Request::LocalSpeechStatus => local_speech::status(),
+            Request::TranscribeLocalSpeech { wav } => {
+                local_speech::transcribe(&wav).unwrap_or_else(err)
             }
             Request::GrokBotStatus => self.grok_status().unwrap_or_else(err),
             Request::GrokBotConfigure { url, bot, token } => self
