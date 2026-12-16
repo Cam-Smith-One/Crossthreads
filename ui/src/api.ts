@@ -193,7 +193,7 @@ export async function redeemPairingCode(code: string, name: string): Promise<voi
   }
 }
 
-async function rpc<T>(body: unknown): Promise<T> {
+async function rpc<T>(body: unknown, signal?:AbortSignal): Promise<T> {
   let data: any;
   // In the native Tauri shell, forward through the `rpc` command (which talks
   // to the daemon over the local protocol). In a browser, POST to the HTTP
@@ -204,6 +204,7 @@ async function rpc<T>(body: unknown): Promise<T> {
     data = JSON.parse(text);
   } else {
     const res = await fetch("/api/rpc", {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -1302,3 +1303,6 @@ export interface FactoryBrief {
 export function startFactoryRun(request: FactoryBrief) {
   return rpc<{id: string}>({op: "start_factory_run", ...request});
 }
+
+export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
+export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
