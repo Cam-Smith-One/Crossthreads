@@ -2598,6 +2598,32 @@ fn text_of(r: Response) -> String {
 }
 
 #[test]
+fn invalid_second_assignment_rolls_back_the_board_and_first_brief() {
+    use ct_daemon::rooms::crew::TaskSpec;
+    let d = Daemon::new(
+        Store::open_in_memory().unwrap(),
+        Box::new(HashEmbedder::default()),
+    );
+    let result = d.handle(Request::RoomPlan {
+        me: "claude".into(),
+        room: "rollback".into(),
+        tasks: vec![
+            TaskSpec {
+                title: "First assignment".into(),
+                to: Some("codex".into()),
+                ..Default::default()
+            },
+            TaskSpec::default(),
+        ],
+    });
+    assert!(matches!(result, Response::Error { .. }));
+    let Response::Rooms { rooms } = d.handle(Request::Rooms) else {
+        panic!("expected rooms")
+    };
+    assert!(rooms.iter().all(|r| r.room != "rollback"));
+}
+
+#[test]
 fn a_lead_plans_tasks_workers_finish_them_and_gather_returns() {
     let d = Daemon::new(
         Store::open_in_memory().unwrap(),

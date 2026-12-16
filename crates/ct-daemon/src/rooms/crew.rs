@@ -80,20 +80,30 @@ impl Daemon {
             return Ok(format!("Error: at most {MAX_PLAN} tasks in one plan."));
         }
         let room = room_id(room);
+        let created = self.assign_tasks(&me, &room, tasks)?;
+        let all = self.read_lock().room_tasks(&room)?;
+        Ok(format!(
+            "Planned {} task(s) in '{}'.\n{}\nCall crossthreads_gather(me, room) to wait for them.",
+            created.len(),
+            room_label(&room),
+            board_text(&room, &all)
+        ))
+    }
+
+    fn assign_tasks(&self, me: &str, room: &str, tasks: &[TaskSpec]) -> Result<Vec<RoomTask>> {
         let device = self.device_name();
         let mut created = Vec::new();
         let mut sent = Vec::new();
-        {
-            let store = self.write_lock();
+        self.write_lock().crew_transaction(|store| {
             for spec in tasks {
                 let owner = spec.to.as_deref().and_then(norm).unwrap_or_default();
                 let t = store.add_task(
-                    &room,
+                    room,
                     &spec.title,
                     &spec.brief,
                     &owner,
                     &spec.files,
-                    &me,
+                    me,
                     &device,
                     ms(),
                 )?;
@@ -113,25 +123,87 @@ impl Daemon {
                          when finished, status=\"done\" with a short result (or \"blocked\" with why).",
                         t.id
                     ));
-                    let id = store.room_post(&room, &me, &text, Some(&owner), false, now())?;
+                    let id = store.room_post(room, me, &text, Some(&owner), false, now())?;
                     sent.push(id);
                 }
                 created.push(t);
             }
-            store.room_touch(&room, &me, now())?;
-        }
+            store.room_touch(room, me, now())
+        })?;
         self.rooms_changed();
         for id in sent {
             self.relay(id);
         }
         self.sync_soon();
-        let all = self.read_lock().room_tasks(&room)?;
-        Ok(format!(
-            "Planned {} task(s) in '{}'.\n{}\nCall crossthreads_gather(me, room) to wait for them.",
-            created.len(),
-            room_label(&room),
-            board_text(&room, &all)
-        ))
+        Ok(created)
+    }
+
+    pub(crate) fn room_handoff(
+        &self,
+        me: &str,
+        room: &str,
+        to: &str,
+        question: &str,
+        context: &str,
+    ) -> Result<String> {
+        let me =
+            norm(me).ok_or_else(|| anyhow::anyhow!("Supply the coordinating agent's name."))?;
+        let to = norm(to).ok_or_else(|| anyhow::anyhow!("Choose a specialist."))?;
+        anyhow::ensure!(
+            me != to && !room.trim().is_empty() && !question.trim().is_empty(),
+            "Choose another agent, a room and a question."
+        );
+        anyhow::ensure!(
+            question.trim().chars().count() <= ct_store::crew::MAX_TITLE
+                && context.trim().chars().count() <= ct_store::crew::MAX_BRIEF
+                && me.chars().count() <= 120 && to.chars().count() <= 120,
+            "Use a question of up to 200 characters, context of up to 8000 and agent names of up to 120."
+        );
+        let spec = TaskSpec {
+            title: question.trim().into(),
+            brief: context.trim().into(),
+            to: Some(to.clone()),
+            ..Default::default()
+        };
+        let tasks = self.assign_tasks(&me, &room_id(room), &[spec])?;
+        Ok(format!("Assigned {} to {to}. Use crossthreads_handoff_result with this ID to receive the reply. If the specialist is offline, request an agent for this task.", tasks[0].id))
+    }
+
+    pub(crate) fn room_handoff_result(
+        &self,
+        me: &str,
+        room: &str,
+        id: &str,
+        timeout: u64,
+    ) -> Result<String> {
+        let me =
+            norm(me).ok_or_else(|| anyhow::anyhow!("Supply the coordinating agent's name."))?;
+        let room = room_id(room);
+        let deadline = Instant::now() + Duration::from_secs(timeout.min(super::MAX_WAIT));
+        loop {
+            let seen = self.rooms.generation();
+            let task = self
+                .read_lock()
+                .task(id)?
+                .filter(|task| task.room == room && task.created_by == me)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No handoff with that ID for this coordinator in this room.")
+                })?;
+            if !task.open() {
+                return Ok(format!(
+                    "{} [{}] from {}\n{}",
+                    task.id, task.status, task.owner, task.result
+                ));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(format!(
+                    "{} [{}] with {}. Call crossthreads_handoff_result again with the same ID.",
+                    task.id, task.status, task.owner
+                ));
+            }
+            self.rooms.wait(seen, left);
+        }
     }
 
     /// `task`: move a task along (status, result, owner, files).
@@ -151,8 +223,14 @@ impl Daemon {
         };
         let device = self.device_name();
         let owner_norm = owner.map(|o| norm(o).unwrap_or_default());
-        let (t, note) = {
-            let store = self.write_lock();
+        let change = self.write_lock().crew_transaction(|store| {
+            if !room.trim().is_empty()
+                && !store
+                    .task(id.trim())?
+                    .is_some_and(|t| t.room == room_id(room))
+            {
+                return Ok(None);
+            }
             let Some(t) = store.change_task(
                 id.trim(),
                 &TaskChange {
@@ -166,7 +244,7 @@ impl Daemon {
                 ms(),
             )?
             else {
-                return Ok(format!("Error: no task {id}."));
+                return Ok(None);
             };
             // Tell the lead (here, or on the device it planned from).
             let lead = if t.device == device || t.device.is_empty() {
@@ -180,15 +258,13 @@ impl Daemon {
                 if !t.result.is_empty() {
                     text.push_str(&format!("\n{}", t.result));
                 }
-                let room_key = if room.trim().is_empty() {
-                    t.room.clone()
-                } else {
-                    room_id(room)
-                };
-                note = Some(store.room_post(&room_key, &me, &text, Some(&lead), false, now())?);
-                store.room_touch(&room_key, &me, now())?;
+                note = Some(store.room_post(&t.room, &me, &text, Some(&lead), false, now())?);
+                store.room_touch(&t.room, &me, now())?;
             }
-            (t, note)
+            Ok(Some((t, note)))
+        })?;
+        let Some((t, note)) = change else {
+            return Ok(format!("Error: no task {id} in this room."));
         };
         self.rooms_changed();
         if let Some(id) = note {

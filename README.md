@@ -34,13 +34,31 @@ From there you can:
 - **Search everything you've ever discussed with an AI**, across ten tools and all your machines, by keyword or by meaning.
 - **Check on it from your phone.** Open the board over your private Tailscale network, read-only unless you allow more.
 - **Understand how you work.** Get cited answers from your own history, open loops, decisions, a weekly review, and measured habits.
-- **Give it all to your agents.** 36 MCP tools let agents recall prior work, read and annotate threads, and use rooms.
+- **Give it all to your agents.** 38 MCP tools let agents recall prior work, read and annotate threads, and use rooms.
 
 Everything runs on your machines. There's no account, no telemetry and no hosted service. Adding a computer is a short code typed on it; devices then talk directly over your own Tailscale network, or through an end-to-end encrypted relay you host yourself.
 
 > **Where's the thread where we fixed the OAuth refresh retry?** One query, every tool and machine.
 >
 > **What's running right now, what needs me, and where did I leave the rate limiter?** One board, also on your phone.
+
+## Working with a lead agent
+
+In the development build, open **Home → Brief a lead**, choose a room and its listening lead, and describe the outcome you want. For example, ask Claude to coordinate Codex and Grok on a release review. Each specialist can receive a separate question and return its result to Claude. When you start from a fresh project, choose **My agent’s chat** to copy the brief into a connected agent.
+
+Open **Rooms** to address a specialist directly or return to your previous recipient. Browser speech support varies by device. Turn on **Agent calls** in Rooms to receive an in-app ring when a crew task is blocked or an agent needs launch approval. Opening the room lets you review the decision.
+
+To try the experience with a scripted sample crew on your machine, run these from the repository root:
+
+```sh
+npm --prefix ui ci
+npm --prefix ui run build
+python3 scripts/preview-agent-desk.py
+```
+
+Open the local address printed by the preview and choose **Brief a lead**. The sample runs in memory. For real agents, use the normal daemon and connect your clients under **Settings → Get started**.
+
+See the [agent API](docs/AGENT_API.md) for handoff tools and the [product review](docs/AGENT_DESK_REVIEW.md) for findings and priorities.
 
 ## Contents
 
@@ -217,7 +235,7 @@ Each of these is optional and takes a minute. Crossthreads is useful as soon as 
 
 | To get | Do this | Guide |
 |---|---|---|
-| **Claude Code and Codex connected**: live state, session-start briefs, room auto-wake, the claim guard, the 36 tools and the skill | `crossthreads connect` (or the one button in Settings → Get started), then restart them | [For agents](#-for-agents-mcp) |
+| **Claude Code and Codex connected**: live state, session-start briefs, room auto-wake, the claim guard, the 38 tools and the skill | `crossthreads connect` (or the one button in Settings → Get started), then restart them | [For agents](#-for-agents-mcp) |
 | **Your other computers** in search, threads and rooms | Devices → **Add a device** on one, type the code on the other (both on Tailscale, or both using your relay) | [MULTI_DEVICE_SETUP](docs/MULTI_DEVICE_SETUP.md) |
 | **The board on your phone** | Devices → **Add a device → A phone**, and scan the QR code | [PHONE](docs/PHONE.md) |
 | **Model-backed insights** (Ask, weekly review, analyses) | Nothing, if Claude Code, Codex or Gemini CLI is signed in; or paste an API key in Settings → Models | [Beyond search](#-beyond-search--understand-how-you-work) |
@@ -269,7 +287,7 @@ crossthreads index | status | glance | llm-auth
 
 ## 🤖 For agents (MCP)
 
-Point any MCP client at the `ct-mcp` binary (`crossthreads connect` does it for Claude Code and Codex) and your agent gets 36 tools. Your history, your threads, the rooms and your working profile all become part of its memory.
+Point any MCP client at the `ct-mcp` binary (`crossthreads connect` does it for Claude Code and Codex) and your agent gets 38 tools. Your history, your threads, the rooms and your working profile all become part of its memory.
 
 | Tool | Purpose |
 |---|---|
@@ -284,6 +302,8 @@ Point any MCP client at the `ct-mcp` binary (`crossthreads connect` does it for 
 | `crossthreads_thread` | one thread in full: every session that touched the work, in time order; `handoff: true` returns a brief to continue it |
 | `crossthreads_thread_context` | what to know before working here: the thread's decisions, open todos and notes, and its sessions across tools and devices (who is running now) |
 | `crossthreads_note` | keep a decision, todo or context on the thread for other agents and devices; mark a todo done |
+| `crossthreads_handoff` | give one specialist a question and context, and receive its task ID |
+| `crossthreads_handoff_result` | return to that question by ID and receive the specialist’s answer while other tasks continue |
 | `crossthreads_room_send` | message another agent in this project's room (on this machine or `name@device`) and wait for the reply |
 | `crossthreads_room_wait` | listen for the next room message |
 | `crossthreads_room_history` | who is in the room, claims, and recent messages |
@@ -420,7 +440,7 @@ Crossthreads holds your whole AI coding history and can pass messages to agents 
    AI coding tools                 crossthreadsd (one per machine)                  You and your agents
  ┌───────────────────┐          ┌────────────────────────────────────┐          ┌─────────────────────────┐
  │ Claude Code       │  watch   │ connectors → normalize → SQLite    │  RPC     │ Web app (board, rooms)  │
- │ Codex · Cursor    │ ───────► │  • FTS5 + vectors → hybrid search  │ ───────► │ CLI · MCP (36 tools)    │
+ │ Codex · Cursor    │ ───────► │  • FTS5 + vectors → hybrid search  │ ───────► │ CLI · MCP (38 tools)    │
  │ Cline · Copilot   │          │  • threads, links, repo keys       │          │ Menu-bar app (Tauri)    │
  │ Gemini · Windsurf │  hooks   │  • live state · rooms · claims     │          │ Phone (tailnet, paired) │
  │ Aider · Antigrav. │ ───────► │  • insights and metrics            │          └─────────────────────────┘
@@ -474,7 +494,7 @@ scripts/demo.sh    # bring up the full stack against a sample corpus
 
 ## 🗺️ Roadmap
 
-- ✅ Connectors for 10 tools + skills/prompts, hybrid search, daemon, web UI, MCP (36 tools), durable bookmarks/pins, notes & tags, prebuilt releases, **cross-device search** (federation over Tailscale)
+- ✅ Connectors for 10 tools + skills/prompts, hybrid search, daemon, web UI, MCP (38 tools), durable bookmarks/pins, notes & tags, prebuilt releases, **cross-device search** (federation over Tailscale)
 - ✅ **Understanding layer:** cited **Ask** (RAG), **insights** (open loops / decisions / cards / recurring), theme map, temporal view, **behavioral metrics + Work DNA / gaps / prompt coach / process miner**, a **proactive weekly review**, an **optimize** closed loop, and a **4D AI-fluency** view with reflective prompts — all reusing your existing model login
 - ✅ **Native menu-bar app (Tauri)** — a tray icon that toggles a compact **glance** popover fusing per-tool usage (today vs. your baseline) with the insight read (fluency, unresolved threads, optimize focus); Mac + Windows + Linux
 - ✅ **Scheduled weekly-review delivery** — `crossthreads schedule install` wires a launchd agent (macOS) or a managed crontab line (Linux) to run `crossthreads weekly --deliver` on the cadence you pick; the review lands as a file + a desktop notification

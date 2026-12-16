@@ -430,6 +430,21 @@ impl Server {
                     }
                 },
                 {
+                    "name": "crossthreads_handoff",
+                    "description": "Give one specialist a question and a context brief. Returns a durable task ID immediately. The specialist receives the brief in their room inbox. Use handoff_result to resume with their answer.",
+                    "inputSchema": {"type":"object","properties":{
+                        "me":{"type":"string"},"room":{"type":"string"},"to":{"type":"string","description":"Specialist name or name@device"},
+                        "question":{"type":"string","maxLength":200},"context":{"type":"string","maxLength":8000,"description":"Relevant decisions, constraints and references"}
+                    },"required":["me","room","to","question"]}
+                },
+                {
+                    "name": "crossthreads_handoff_result",
+                    "description": "Wait for one specific specialist task to finish and retrieve its full result. Safe to call repeatedly with the same ID. Other tasks and room messages stay available.",
+                    "inputSchema":{"type":"object","properties":{
+                        "me":{"type":"string"},"room":{"type":"string"},"id":{"type":"string"},"timeout":{"type":"integer","minimum":0,"maximum":600,"description":"Seconds to wait, default 50. Zero checks immediately."}
+                    },"required":["me","room","id"]}
+                },
+                {
                     "name": "crossthreads_room_send",
                     "description": "Post a message to another AI agent in this project's room, \
                         then block until the reply arrives and return it. The main room tool: \
@@ -779,6 +794,8 @@ impl Server {
             "crossthreads_thread_context" => Ok(self.call_thread_context(&args)),
             "crossthreads_note" => Ok(self.call_note(&args)),
             "crossthreads_room_send"
+            | "crossthreads_handoff"
+            | "crossthreads_handoff_result"
             | "crossthreads_room_wait"
             | "crossthreads_room_history"
             | "crossthreads_claim"
@@ -1237,6 +1254,8 @@ impl Server {
     /// `send` and `wait` block by design, so the daemon gets that long to answer.
     fn call_room(&self, name: &str, args: &Value) -> Value {
         let op = match name {
+            "crossthreads_handoff" => "room_handoff",
+            "crossthreads_handoff_result" => "room_handoff_result",
             "crossthreads_room_send" => "room_send",
             "crossthreads_room_wait" => "room_wait",
             "crossthreads_room_history" => "room_history",

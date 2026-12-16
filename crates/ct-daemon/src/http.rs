@@ -427,6 +427,12 @@ fn no_blocking(req: Request) -> Request {
             wait: false,
             timeout: 0,
         },
+        Request::RoomHandoffResult { me, room, id, .. } => Request::RoomHandoffResult {
+            me,
+            room,
+            id,
+            timeout: 0,
+        },
         Request::RoomWait { me, room, .. } => Request::RoomWait {
             me,
             room,
@@ -587,6 +593,16 @@ mod tests {
                 timeout: 0,
                 ..
             }
+        ));
+        let result = no_blocking(Request::RoomHandoffResult {
+            me: "a".into(),
+            room: "r".into(),
+            id: "tk_1".into(),
+            timeout: 50,
+        });
+        assert!(matches!(
+            result,
+            Request::RoomHandoffResult { timeout: 0, .. }
         ));
         let req = no_blocking(Request::RoomWait {
             me: "a".into(),

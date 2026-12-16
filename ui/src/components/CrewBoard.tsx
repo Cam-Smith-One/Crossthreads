@@ -44,6 +44,8 @@ export function CrewBoard({
   const [busy, setBusy] = useState(false);
   if (tasks.length === 0) return null;
   const done = tasks.filter((t) => t.status === "done").length;
+  const latestResult = tasks.filter(t => t.status === "done" && t.result.trim())
+    .reduce<RoomTask | undefined>((latest, t) => !latest || t.updated > latest.updated ? t : latest, undefined);
   const leads = [...new Set(tasks.map((t) => t.created_by))];
   const owners = [...new Set([...agents, ...tasks.map((t) => t.owner).filter(Boolean)])].sort();
 
@@ -105,6 +107,13 @@ export function CrewBoard({
           <div className="h-full bg-success transition-all" style={{ width: `${(done / tasks.length) * 100}%` }} />
         </div>
       </div>
+      {latestResult && <div className="rounded-md border border-success/25 bg-success/5 px-3 py-2">
+        <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <CheckCircle2 className="size-3.5 text-success" />
+          Latest result · {latestResult.owner || "Crew"} <span aria-label="returned to">→</span> {latestResult.created_by}
+        </p>
+        <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm">{latestResult.result}</p>
+      </div>}
       <ul className="space-y-1">
         {tasks.map((t) => (
           <li key={t.id} className="rounded-md bg-background/60">

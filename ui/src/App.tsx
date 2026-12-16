@@ -20,6 +20,7 @@ import {
   getWeeklyReview,
   SignInRequiredError,
   UnpairedError,
+  type RoomView,
   type Device,
   type Session,
   type SetupStatus,
@@ -69,6 +70,7 @@ export function App() {
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [transcript, setTranscript] = useState<{ id: string; device?: string | null } | null>(null);
   const [newThread, setNewThread] = useState(false);
+  const [rooms, setRooms] = useState<RoomView[] | null>(null);
   const [roomsListening, setRoomsListening] = useState(false);
   const [agentAsks, setAgentAsks] = useState(0);
   const [weeklyUnseen, setWeeklyUnseen] = useState(false);
@@ -171,8 +173,8 @@ export function App() {
   if (unpaired || window.location.pathname === "/pair") return <PairPhone />;
 
   const nav: [Page, React.ReactNode, string, React.ReactNode?][] = [
-    ["threads", <HomeIcon key="h" />, "Home", roomsListening ? <Dot live /> : null],
-    ...(phone ? ([["rooms", <Users key="r" />, "Rooms"]] as [Page, React.ReactNode, string][]) : []),
+    ["threads", <HomeIcon key="h" />, "Home"],
+    ["rooms", <Users key="r" />, "Rooms", roomsListening ? <Dot live /> : null],
     ["search", <SearchIcon key="s" />, "Search", weeklyUnseen ? <Dot /> : null],
     ...(phone
       ? []
@@ -181,7 +183,7 @@ export function App() {
           ["settings", <SettingsIcon key="g" />, "Settings", setupLeft > 0 ? <Count n={setupLeft} /> : null],
         ] as [Page, React.ReactNode, string, React.ReactNode?][])),
   ];
-  const active = (p: Page) => page === p || (p === "search" && page === "insights") || (p === "threads" && page === "rooms" && !phone);
+  const active = (p: Page) => page === p || (p === "search" && page === "insights");
 
   const sidebar = (
     <div className="flex h-full flex-col gap-1 p-3">
@@ -209,9 +211,6 @@ export function App() {
       {!phone && (
         <div className="mt-4 space-y-1 border-t pt-4">
           <p className="px-2.5 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground/70">More</p>
-          <a href="#/rooms" className={cn("flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors hover:bg-accent/60 [&>svg]:h-4 [&>svg]:w-4", page === "rooms" ? "text-foreground" : "text-muted-foreground")}>
-            <Users /> <span className="flex-1">Agent rooms</span> {roomsListening && <Dot live />}
-          </a>
           <a href="#/insights/weekly" className={cn("flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors hover:bg-accent/60 [&>svg]:h-4 [&>svg]:w-4", page === "insights" && sub === "weekly" ? "text-foreground" : "text-muted-foreground")}>
             <Bell /> <span className="flex-1">Weekly review</span> {weeklyUnseen && <Dot />}
           </a>
@@ -297,6 +296,8 @@ export function App() {
                 onToast={onToast}
                 onError={onError}
                 header={nudges}
+                rooms={rooms}
+                canPost={!!session?.can_post}
               />
             )}
             {page === "search" && (
@@ -326,7 +327,7 @@ export function App() {
               />
             )}
             <div className={page === "rooms" ? "" : "hidden"}>
-              <RoomsPage active={page === "rooms"} onError={onError} canPost={session?.can_post ?? true} onListening={setRoomsListening} onAsks={setAgentAsks} />
+              <RoomsPage canManageCrew={!!session && !phone} onRooms={setRooms} active={page === "rooms"} onError={onError} canPost={!!session?.can_post} onListening={setRoomsListening} onAsks={setAgentAsks} />
             </div>
           </div>
         </main>

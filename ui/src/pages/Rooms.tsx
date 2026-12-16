@@ -2,14 +2,14 @@
 // of rooms beside the conversation (stacked on a phone).
 
 import * as React from "react";
-import { ArrowLeft, Ear, Lock, MessagesSquare, Send, Smartphone } from "lucide-react";
-import { getRoomMessages, getRooms, postToRoom, type RoomMessage, type RoomView } from "@/api";
+import { ArrowLeft, Ear, Lock, MessagesSquare, Smartphone } from "lucide-react";
+import { getRoomMessages, getRooms, type RoomMessage, type RoomView } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/select";
+import { RoomComposer } from "@/components/RoomComposer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandLine, Dot, PageHeader } from "@/components/common";
+import { IncomingCalls } from "@/components/IncomingCalls";
 import { CrewBoard } from "@/components/CrewBoard";
 import { cn } from "@/lib/utils";
 
@@ -62,12 +62,16 @@ export function RoomsPage({
   active,
   onError,
   canPost,
+  canManageCrew,
+  onRooms,
   onListening,
   onAsks,
 }: {
   active: boolean;
   onError: (m: string) => void;
   canPost: boolean;
+  canManageCrew: boolean;
+  onRooms?: (rooms: RoomView[]) => void;
   onListening: (b: boolean) => void;
   /** How many requests to start an agent are waiting on this computer. */
   onAsks?: (n: number) => void;
@@ -77,15 +81,15 @@ export function RoomsPage({
   const [selected, setSelected] = React.useState<string | null>(null);
   // On a phone, whether the conversation (rather than the list) is showing.
   const [showConvo, setShowConvo] = React.useState(false);
+  const [roomsError, setRoomsError] = React.useState(false);
+  const [messagesError, setMessagesError] = React.useState(false);
   const [messages, setMessages] = React.useState<RoomMessage[]>([]);
   const [loadingMsgs, setLoadingMsgs] = React.useState(false);
-  const [text, setText] = React.useState("");
-  const [to, setTo] = React.useState("");
-  const [sending, setSending] = React.useState(false);
   const stream = React.useRef<HTMLDivElement>(null);
   const stick = React.useRef(true);
   // The newest message id held for the selected room, read by the poller.
   const last = React.useRef(0);
+  const refreshMessages = React.useRef<() => void>();
 
   const list = rooms ?? [];
   const current = list.find((r) => r.room === selected) ?? null;
@@ -101,14 +105,31 @@ export function RoomsPage({
   // Opening the page with a request waiting shows that room.
   const firstAsking = asking[0]?.room;
   React.useEffect(() => {
-    if (open && firstAsking) setSelected(firstAsking);
+    if (open && firstAsking && !window.location.hash.startsWith("#/rooms/")) setSelected(firstAsking);
   }, [open, firstAsking]);
 
   const refresh = React.useCallback(async () => {
     const l = await getRooms();
+    setRoomsError(false);
     setRooms(l);
+    onRooms?.(l);
     return l;
-  }, []);
+  }, [onRooms]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    function followRoomLink() {
+      const link = /^#\/rooms\/(.+)$/.exec(window.location.hash);
+      if (!link) return;
+      try {
+        setSelected(decodeURIComponent(link[1]));
+        setShowConvo(true);
+      } catch { /* Ignore malformed external links. */ }
+    }
+    followRoomLink();
+    window.addEventListener("hashchange", followRoomLink);
+    return () => window.removeEventListener("hashchange", followRoomLink);
+  }, [open]);
 
   // Keep the room list fresh: slowly when hidden, quickly when shown.
   React.useEffect(() => {
@@ -119,7 +140,7 @@ export function RoomsPage({
         .then((l) => {
           if (!cancelled && open) setSelected((s) => s ?? l[0]?.room ?? null);
         })
-        .catch(() => {});
+        .catch(() => { if (!cancelled) setRoomsError(true); });
     };
     tick();
     const timer = window.setInterval(tick, open ? OPEN_MS : IDLE_MS);
@@ -136,17 +157,25 @@ export function RoomsPage({
     last.current = 0;
     stick.current = true;
     setMessages([]);
+    setMessagesError(false);
     setLoadingMsgs(true);
-    const pull = () =>
-      getRoomMessages(selected, last.current)
+    let pulling = false;
+    const pull = () => {
+      if (pulling) return;
+      pulling = true;
+      return getRoomMessages(selected, last.current)
         .then((fresh) => {
           if (cancelled) return;
           setLoadingMsgs(false);
+          setMessagesError(false);
           if (fresh.length === 0) return;
           last.current = fresh[fresh.length - 1].id;
           setMessages((old) => [...old, ...fresh].slice(-500));
         })
-        .catch(() => !cancelled && setLoadingMsgs(false));
+        .catch(() => { if (!cancelled) { setMessagesError(true); setLoadingMsgs(false); } })
+        .finally(() => { pulling = false; });
+    };
+    refreshMessages.current = pull;
     pull();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") pull();
@@ -163,38 +192,25 @@ export function RoomsPage({
     if (el && stick.current) el.scrollTo({ top: el.scrollHeight });
   }, [messages, showConvo]);
 
-  async function send(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!selected || !text.trim() || sending) return;
-    setSending(true);
-    try {
-      await postToRoom(selected, text, to || undefined);
-      setText("");
-      stick.current = true;
-      const fresh = await getRoomMessages(selected, last.current);
-      if (fresh.length) {
-        last.current = fresh[fresh.length - 1].id;
-        setMessages((old) => [...old, ...fresh]);
-      }
-      refresh().catch(() => {});
-    } catch (err) {
-      onError(String(err));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  if (!open) return null;
+  const incoming = canPost && <IncomingCalls key="calls" rooms={rooms} canApprove={canManageCrew} onAnswer={room => {
+    setSelected(room);
+    setShowConvo(true);
+    window.location.hash = `#/rooms/${encodeURIComponent(room)}`;
+  }} />;
+  if (!open) return <div>{incoming}</div>;
 
   const listening = current?.agents.filter((a) => a.listening) ?? [];
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5">
       <PageHeader
         title="Rooms"
-        description="Where your agents hand work to each other, one room per repository. Watch any conversation live; what you type here overrides them."
+        description="Talk to the agents working on a repository and see what each one brings back."
       />
 
+      {incoming}
+
+      {roomsError && <p role="status" className="rounded-md border border-warning/40 p-3 text-sm">Room updates paused. Reconnecting to the daemon…</p>}
       {rooms === null ? (
         <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
           <Skeleton className="h-64" />
@@ -321,15 +337,17 @@ export function RoomsPage({
                       ))}
                     </div>
                   )}
+                  <div className="max-h-[25vh] overflow-y-auto scrollbar-thin">
                   <CrewBoard
                     room={current.room}
                     tasks={current.tasks ?? []}
-                    asksHere={current.asks_here ?? []}
+                    asksHere={canManageCrew ? current.asks_here : []}
                     agents={current.agents.map((a) => a.name)}
-                    canEdit={canPost}
-                    onChanged={() => getRooms().then(setRooms).catch(() => {})}
+                    canEdit={canManageCrew}
+                    onChanged={() => refresh().catch(() => setRoomsError(true))}
                     onError={onError}
                   />
+                  </div>
                 </header>
 
                 <div
@@ -348,7 +366,8 @@ export function RoomsPage({
                       <Skeleton className="h-16 w-2/3" />
                     </div>
                   )}
-                  {!loadingMsgs && messages.length === 0 && (
+                  {messagesError && <p role="status" className="text-sm text-muted-foreground">Reconnecting to the conversation…</p>}
+                  {!messagesError && !loadingMsgs && messages.length === 0 && (
                     <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[13px] text-muted-foreground">
                       {listening.length > 0 ? (
                         <>
@@ -370,7 +389,7 @@ export function RoomsPage({
                   {messages.map((m, i) => {
                     const prev = messages[i - 1];
                     const newDay = !prev || new Date(prev.ts * 1000).toDateString() !== new Date(m.ts * 1000).toDateString();
-                    const grouped = !newDay && prev && prev.author === m.author && prev.human === m.human && m.ts - prev.ts < 120;
+                    const grouped = !newDay && prev && prev.author === m.author && prev.human === m.human && prev.to === m.to && m.ts - prev.ts < 120;
                     const done = !m.human && /^\s*done/i.test(m.text);
                     return (
                       <React.Fragment key={m.id}>
@@ -422,38 +441,8 @@ export function RoomsPage({
                 </div>
 
                 {canPost ? (
-                  <form onSubmit={send} className="flex flex-col gap-2 border-t bg-muted/30 p-3 sm:flex-row sm:items-end">
-                    <NativeSelect
-                      value={to}
-                      onChange={(e) => setTo(e.target.value)}
-                      aria-label="Send to"
-                      className="h-9 sm:w-36"
-                    >
-                      <option value="">To everyone</option>
-                      {current.agents.map((a) => (
-                        <option key={a.name} value={a.name}>
-                          To {a.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                    <Textarea
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          send();
-                        }
-                      }}
-                      rows={1}
-                      placeholder="Step in: e.g. keep going, or use the config value instead"
-                      aria-label="Message"
-                      className="max-h-40 min-h-9 flex-1 resize-none py-2"
-                    />
-                    <Button type="submit" disabled={sending || !text.trim()} className="shrink-0">
-                      <Send /> Send
-                    </Button>
-                  </form>
+                  <RoomComposer key={current.room} room={current} messages={messages} loading={loadingMsgs}
+                    onSent={() => { stick.current = true; refreshMessages.current?.(); }} onError={onError} />
                 ) : (
                   <p className="flex items-center gap-2 border-t bg-muted/30 px-4 py-3 text-[13px] text-muted-foreground">
                     <Smartphone className="size-4 shrink-0" />
@@ -462,7 +451,10 @@ export function RoomsPage({
                 )}
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Choose a room.</div>
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground">
+                {selected ? "This room is unavailable." : "Choose a room."}
+                <Button variant="outline" size="sm" className="md:hidden" onClick={() => { setShowConvo(false); window.location.hash = "/rooms"; }}>Back to rooms</Button>
+              </div>
             )}
           </section>
         </div>

@@ -121,6 +121,14 @@ fn new_id() -> String {
 }
 
 impl Store {
+    /// Commit board edits together with the room messages that deliver them.
+    pub fn crew_transaction<T>(&self, edit: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let result = edit(self)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     /// Add a task to a room's board.
     #[allow(clippy::too_many_arguments)]
     pub fn add_task(

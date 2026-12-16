@@ -1,0 +1,24 @@
+.agent-desk {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: 18px;
+  background: #102328; color: #f1f6ed; border: 1px solid #405451;
+}
+.desk-intro { position: relative; padding: clamp(24px, 4vw, 45px); }
+.desk-label { display: flex; align-items: center; gap: 8px; color: #a5dacc; font: 600 11px/1.5 ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; }
+.desk-intro h1 { font-size: clamp(42px, 5vw, 70px); line-height: 1; letter-spacing: -.07em; font-weight: 560; margin: 18px 0 12px; }
+.desk-intro p { color: #c2cfc9; font-size: 15px; max-width: 38ch; line-height: 1.5; }
+.agent-desk .desk-primary { background: #c7f6d5; color: #12291e; }
+.agent-desk .desk-primary:hover { background: #e1ffe8; }
+.agent-desk .desk-secondary { background: #192e30; border-color: #546866; color: #eef6f1; }
+.agent-desk .desk-secondary:hover { background: #344747; }
+.desk-strip { position: relative; display: flex; align-items: center; gap: 9px; padding: 11px clamp(24px, 4vw, 45px); background: #0d2024e8; border-top: 1px solid #405451; color: #b8ccc3; font-size: 12px; }
+.desk-strip a { margin-left: auto; color: #d4efdf; }
+.desk-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 550; }
+.desk-field input, .desk-field select, .desk-field textarea { font-weight: normal; }
+.thread-weave { position: absolute; inset: 0 0 0 34%; z-index: -1; overflow: hidden; background: radial-gradient(ellipse at 65% 45%, #2a4946, transparent 68%); mask-image: linear-gradient(90deg, transparent, black 24%); }
+.weave-bundle { position: absolute; left: 50%; top: 40%; width: 85%; height: 94%; }
+.weave-bundle i { position: absolute; inset: 0; border-radius: 50%; border: 1px solid currentColor; transform: translate(calc(var(--strand) * 1.1px), calc(var(--strand) * 2px)) rotate(calc(var(--strand) * 1.8deg)); }
+.weave-mint { color: #9fdbba; transform: translate(-50%, -50%) rotate(-31deg) scaleY(.49); }
+.weave-amber { color: #edb883; transform: translate(-40%, -40%) rotate(26deg) scaleY(.4); }
+.weave-iris { color: #aaa5d5; transform: translate(-40%, -35%) rotate(-57deg) scaleY(.37); }
+@media (max-width: 850px) { .thread-weave { left: 47%; opacity: .65; } }
+@media (max-width: 540px) { .thread-weave { left: 48%; opacity: .3; } .desk-intro p { max-width: 29ch; } }

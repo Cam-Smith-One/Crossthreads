@@ -380,6 +380,21 @@ pub enum Request {
         #[serde(default)]
         author: Option<String>,
     },
+    RoomHandoff {
+        me: String,
+        room: String,
+        to: String,
+        question: String,
+        #[serde(default)]
+        context: String,
+    },
+    RoomHandoffResult {
+        me: String,
+        room: String,
+        id: String,
+        #[serde(default = "default_room_wait")]
+        timeout: u64,
+    },
     /// Lead a crew: put tasks on the room's board, each assigned to an agent
     /// here or `name@device`, and send each its brief (SPEC §6.10).
     RoomPlan {

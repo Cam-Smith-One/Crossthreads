@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, GitBranch, Hourglass, Inbox, Plus, Search, Send, Sparkles, WifiOff } from "lucide-react";
-import { getThreads, type Device, type ThreadStatus, type ThreadSummary } from "@/api";
+import { getThreads, type Device, type RoomView, type ThreadStatus, type ThreadSummary } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
@@ -12,6 +12,8 @@ import { ContinueMenu } from "@/components/ContinueMenu";
 import { DeviceBadge, LiveBadge, StatusBadge, ToolBadge } from "@/components/badges";
 import { ago, cn } from "@/lib/utils";
 import { toolLabel } from "@/tools";
+
+import { AgentDesk } from "@/components/AgentDesk";
 
 type StatusFilter = ThreadStatus | "all";
 const REFRESH_MS = 10_000;
@@ -28,6 +30,8 @@ export function HomePage({
   onToast,
   onError,
   header,
+  rooms,
+  canPost,
 }: {
   devices: Device[];
   localDevice?: string;
@@ -39,8 +43,11 @@ export function HomePage({
   onError: (m: string) => void;
   /** Banners shown above the board (setup nudge, weekly review). */
   header?: React.ReactNode;
+  rooms: RoomView[] | null;
+  canPost: boolean;
 }) {
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [unreachable, setUnreachable] = useState<string[]>([]);
   const [status, setStatus] = useState<StatusFilter>("active");
   const [tool, setTool] = useState("");
@@ -51,11 +58,12 @@ export function HomePage({
     (quiet = false) =>
       getThreads()
         .then(({ threads, unreachable }) => {
+          setLoadError("");
           setThreads(threads);
           setUnreachable(unreachable);
         })
-        .catch((e) => !quiet && onError(String(e))),
-    [onError],
+        .catch((e) => { if (!quiet) setLoadError(String(e)); }),
+    [],
   );
   useEffect(() => {
     load();
@@ -122,11 +130,13 @@ export function HomePage({
 
   return (
     <div className="space-y-6">
+      <AgentDesk rooms={rooms} canPost={canPost} onError={onError} />
+      {header}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Your work</h1>
+          <h2 className="text-2xl font-semibold tracking-tight">Your threads</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            One thread per piece of work, across your tools{devices.length > 1 ? " and computers" : ""}. Pick any of it up in Claude Code or Codex.
+            One thread per piece of work, across your tools{devices.length > 1 ? " and computers" : ""}.
           </p>
         </div>
         {!readOnly && (
@@ -135,8 +145,6 @@ export function HomePage({
           </Button>
         )}
       </div>
-
-      {header}
 
       {unreachable.length > 0 && (
         <div className="flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
@@ -168,7 +176,7 @@ export function HomePage({
         </Tabs>
         <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input className="pl-8" placeholder="Filter by name, repository, branch or status" value={text} onChange={(e) => setText(e.target.value)} />
+          <Input className="pl-8" aria-label="Filter threads" placeholder="Filter by name, repository or branch" value={text} onChange={(e) => setText(e.target.value)} />
         </div>
         {tools.length > 1 && (
           <NativeSelect value={tool} onChange={(e) => setTool(e.target.value)} aria-label="Tool">
@@ -180,7 +188,12 @@ export function HomePage({
         )}
       </div>
 
-      {threads === null ? (
+      {loadError && threads === null ? (
+        <Empty icon={<WifiOff />} title="Couldn’t load your threads">
+          <p className="mb-3">{loadError}</p>
+          <Button variant="outline" size="sm" onClick={() => load()}>Try again</Button>
+        </Empty>
+      ) : threads === null ? (
         <div className="grid gap-3 md:grid-cols-2">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-36" />

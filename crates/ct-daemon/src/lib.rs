@@ -551,6 +551,19 @@ impl Daemon {
                 wait,
                 timeout,
             } => text_or_err(self.room_send(&me, &text, &room, to.as_deref(), wait, timeout)),
+            Request::RoomHandoff {
+                me,
+                room,
+                to,
+                question,
+                context,
+            } => text_or_err(self.room_handoff(&me, &room, &to, &question, &context)),
+            Request::RoomHandoffResult {
+                me,
+                room,
+                id,
+                timeout,
+            } => text_or_err(self.room_handoff_result(&me, &room, &id, timeout)),
             Request::RoomPlan { me, room, tasks } => {
                 text_or_err(self.room_plan(&me, &room, &tasks))
             }
