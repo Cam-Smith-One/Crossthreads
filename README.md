@@ -64,9 +64,9 @@ The crew receipt shows when each terminal opens, when its agent joins, and when 
 
 Use the composer microphone to dictate an editable message, or choose the headphones to talk to a listening agent. If an embedded browser stalls at microphone permission, choose **Open in system browser** in voice setup. This opens a signed-in tab at the same project and carries over the selected task and voice recipient.
 
-Use the project browser to switch between the shared conversation, task workspaces, and indexed session threads. A task’s **Run record** shows the implementation, review, lead acknowledgement, and any draft PR that the factory recorded. Scroll up to read earlier events while the live conversation continues.
+Use **Conversations** to switch between project chat and task discussions. Expand **Recorded sessions** to browse local CLI threads. Click a progress row to read the individual handoff messages. A task’s **Run record** shows the implementation, review, lead acknowledgement, and any draft PR that the factory recorded. Scroll up to read earlier events while the live conversation continues.
 
-In **Project inspector → Team → Subagent sessions**, choose **Index project sessions** to discover local Claude Code and Codex parent and child transcripts for the repository. Open either transcript to follow the delegated work. Address live project participants through the composer. A native child appears in the recipient picker only if it has separately joined the project.
+In **Team → Subagent sessions**, choose **Index project sessions** to discover local Claude Code and Codex parent and child transcripts for the repository. Open either transcript to follow the delegated work. Address live project participants through the composer. A native child appears in the recipient picker only if it has separately joined the project.
 
 Each CLI starts a fresh conversation under your account and loads its own applicable settings, connectors and approval rules. For example, Claude can look up a Linear issue and give Codex the relevant details. Codex needs its own authorized Linear connection to update the issue. Use **Continue in Grok Build** to reopen an indexed Grok session.
 

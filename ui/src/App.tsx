@@ -249,7 +249,7 @@ export function App() {
           </button>}
         </div>
       </nav>
-      {!compact && rooms && <ProjectNavigation rooms={rooms} close={() => { if (drawer) setNavOpen(false); }} />}
+      {!compact && page !== "rooms" && rooms && <ProjectNavigation rooms={rooms} close={() => { if (drawer) setNavOpen(false); }} />}
       {!compact && status && <a className="ct-nav-footer" href={phone ? "#/threads" : "#/settings/index"}>{status.conversations.toLocaleString()} sessions · {status.tools?.length ?? 0} tools</a>}
     </div>;
   }
@@ -305,7 +305,7 @@ export function App() {
         )}
 
         <main className="ct-workspace-main relative min-w-0 flex-1 overflow-y-auto pb-20 md:pb-0">
-          <header className="ct-toolbar">
+          {page !== "rooms" && <><header className="ct-toolbar">
             <button type="button" className="ct-menu-toggle" aria-controls="workspace-navigation" aria-expanded={!compactRail}
               title={collapsed ? "Keep navigation expanded" : "Collapse navigation"} onClick={toggleRail}>
               {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
@@ -324,7 +324,8 @@ export function App() {
             <img src="/mark.png" alt="" className="h-5 w-5" />
             <span className="font-semibold">Crossthreads</span>
           </div>
-          <div className="ct-page mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-7">
+          </>}
+          <div data-project={page==="rooms" || undefined} className="ct-page mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-7">
             {page === "threads" && (
               <HomePage
                 devices={devices}
@@ -367,7 +368,10 @@ export function App() {
               />
             )}
             <div className={page === "rooms" ? "" : "hidden"}>
-              <RoomsPage onOpenThread={setOpenThread} onOpenSession={id => setTranscript({id})} canManageCrew={!!session && !phone} onRooms={setRooms} active={page === "rooms"} onError={onError} canPost={!!session?.can_post} onListening={setRoomsListening} onAsks={setAgentAsks} />
+              <RoomsPage navigation={<>
+                <button type="button" className="project-shell-toggle hidden md:inline-flex" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!compactRail} aria-controls="workspace-navigation" onClick={toggleRail}>{collapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button>
+                <button type="button" className="project-shell-toggle inline-flex md:hidden" aria-label="Open navigation menu" aria-controls="mobile-navigation" aria-expanded={navOpen} onClick={()=>setNavOpen(true)}><Menu size={17}/></button>
+              </>} onOpenThread={setOpenThread} onOpenSession={id => setTranscript({id})} canManageCrew={!!session && !phone} onRooms={setRooms} active={page === "rooms"} onError={onError} canPost={!!session?.can_post} onListening={setRoomsListening} onAsks={setAgentAsks} />
             </div>
           </div>
         </main>

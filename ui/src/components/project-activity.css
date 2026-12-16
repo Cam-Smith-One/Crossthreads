@@ -14,3 +14,17 @@
 .agent-activity-checks ul {padding:0 0 4px 4px;list-style:none}
 .agent-activity-checks li {font-size:12px;padding:2px 0}
 .agent-activity-output > div {overflow:auto;max-height:20rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.55;background:hsl(var(--muted));border-radius:6px;padding:9px}
+.project-activity-group {margin:5px 0 5px 38px;color:hsl(var(--muted-foreground));min-width:0}
+.project-activity-group > summary {list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:30px;width:fit-content;max-width:100%;padding:2px 6px;border-radius:5px;font-size:12px}
+.project-activity-group > summary:hover {background:hsl(var(--muted));color:hsl(var(--foreground))}
+.project-activity-group > summary::-webkit-details-marker {display:none}
+.project-activity-group[open] > summary .activity-toggle {transform:rotate(90deg)}
+.project-activity-group summary strong {font-weight:550}
+.project-activity-group summary small,.activity-route {font-size:11px}
+.activity-route {display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap}
+.activity-route img {width:12px;height:12px}
+.activity-group-steps {position:relative;margin:4px 0;padding:0 8px 0 12px}
+/* From BB's timeline-nested-group-line.ts, MIT. Preserve the left edge through nested activity. */
+.activity-group-steps::before {content:"";position:absolute;pointer-events:none;top:0;bottom:4px;left:5px;width:1px;background:hsl(var(--border))}
+.activity-group-steps .project-message {margin-top:6px;margin-bottom:6px}
+@media(max-width:600px){.project-activity-group{margin-left:8px}}

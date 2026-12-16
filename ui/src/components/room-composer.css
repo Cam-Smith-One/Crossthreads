@@ -82,11 +82,7 @@
 .room-composer-bar .room-composer-address {border-radius:5px;background:transparent;color:hsl(var(--muted-foreground));padding:4px 5px;font-weight:550;max-width:32%;}
 .room-composer-bar .room-composer-address:hover {background:hsl(var(--muted));color:hsl(var(--foreground));}
 .room-composer .room-composer-send {width:29px;height:29px;border-radius:7px;}
-.room-composer-footer,.room-parked,.room-factory-roles,.room-live-transcript {display:flex;align-items:center;gap:8px;}
-.room-composer-footer {border-top:1px solid hsl(var(--border));padding:5px 9px;color:hsl(var(--muted-foreground));font-size:10px;min-width:0;}
-.room-composer-footer span {display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.room-composer-footer svg {width:11px;height:11px;flex:none;}
-.room-composer-footer span:last-child {margin-left:auto;}
+.room-parked,.room-factory-roles,.room-live-transcript {display:flex;align-items:center;gap:8px;}
 .room-parked,.room-factory-context {border:1px solid hsl(var(--border));border-radius:8px;background:hsl(var(--card));font-size:12px;}
 .room-parked {padding:5px 9px;color:hsl(var(--muted-foreground));}
 .room-parked span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
@@ -120,3 +116,11 @@
 
 .room-composer-address>span {white-space:nowrap;}
 @media(max-width:430px){.room-factory-roles {gap:1px;}.room-factory-roles button {padding-inline:2px;}.room-factory-roles button small {margin-left:2px;}.room-factory-base label {flex:1;} .room-factory-base select {flex:1;}}
+
+.room-review-attachment { display:flex;align-items:baseline;flex-wrap:wrap;gap:.4rem .75rem;font-size:.78rem; }
+.room-review-attachment > details { flex:1;min-width:0; }
+.room-review-attachment a { color:hsl(var(--muted-foreground));text-decoration:underline; }
+.room-review-attachment p,.room-context-details { flex-basis:100%; }
+.room-review-attachment summary,.room-context-details summary { cursor:pointer; }
+.room-review-attachment summary svg { display:inline;vertical-align:middle; }
+.room-review-attachment pre,.room-context-details pre { margin:.4rem 0;max-height:11rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:hsl(var(--muted));padding:.6rem;border-radius:.4rem; }

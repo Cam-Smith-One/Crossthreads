@@ -1,6 +1,6 @@
 import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
-import { ArrowLeft, ArrowUp, Bookmark, ChevronDown, Code2, FolderGit2, Headphones, Laptop, ListTodo, Mic, Paperclip, Pencil, Phone, PhoneOff, Settings2, Square, Target, Trash2, Users, Volume2, Workflow } from "lucide-react";
+import { ArrowLeft, ArrowUp, Bookmark, ChevronDown, Code2, Headphones, ListTodo, Mic, Paperclip, Pencil, Phone, PhoneOff, Settings2, Square, Target, Trash2, Users, Volume2, Workflow } from "lucide-react";
 import { FactoryFields, useFactoryRun } from "./FactoryBrief";
 import { PromptBox, PromptBoxActionsMenu } from "./PromptBox";
 import { appendTranscript, autoGrowTextarea, isModifierSubmitKeyEvent, isNonImeKey } from "@/lib/bbComposer";
@@ -68,7 +68,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
   const [initialDrafts] = React.useState(() => readDrafts(draftKey));
   const [route, setRoute] = React.useState([requestedVoice || (Object.keys(initialDrafts.texts).length ? initialDrafts.target : defaultRecipient)]);
   const input = React.useRef<HTMLTextAreaElement>(null);
-  const [panel, setPanel] = React.useState<"voice" | "options" | null>(requestedVoice ? "voice" : null);
+  const [panel, setPanel] = React.useState<"voice" | "options" | "context" | null>(requestedVoice ? "voice" : null);
   const panelId = React.useId();
   const voiceButton = React.useRef<HTMLButtonElement>(null);
   const optionsButton = React.useRef<HTMLButtonElement>(null);
@@ -460,21 +460,13 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
     setVoiceOptions(false);
     (panel === "voice" ? voiceButton : optionsButton).current?.focus();
   }}>
-    {context && !factoryMode && <div className="rounded-lg border border-primary/25 bg-card px-3 py-2 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-semibold">{context.review ? "Review with " : "Task message to "}{target ? label(target) : "everyone"}</p>
-        {context.review && <a className="text-muted-foreground underline" href={taskRoomLink(room.room,context.taskId)}>Remove attachment</a>}
-      </div>
-      <p className="mt-1 break-words text-muted-foreground">
-        {context.taskTitle} · <code>{context.taskId}</code>
-        {context.branch && <> · <code>{context.branch}</code></>}
-        {context.commit && <> @ <code title={context.commit}>{context.commit.slice(0,12)}</code></>}
-      </p>
-      <details className="mt-2">
-        <summary className="cursor-pointer text-foreground">{context.review?.comment ? "Attached review comment" : context.review?.diff ? "Attached diff excerpt" : "Included task context"}</summary>
-        <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2">{contextText(context)}</pre>
+    {context?.review && !factoryMode && <div className="room-review-attachment">
+      <details>
+        <summary><Paperclip size={13}/> {context.review.comment ? "Review comment attached" : context.review.diff ? "Diff excerpt attached" : "Review context attached"}</summary>
+        <pre>{contextText(context)}</pre>
       </details>
-      {context.review && target.startsWith("provider/") && <p className="mt-2 text-muted-foreground">Sending shares this attachment with the selected model provider.</p>}
+      <a href={taskRoomLink(room.room,context.taskId)}>Remove attachment</a>
+      {target.startsWith("provider/") && <p>Sending shares this attachment with the selected model provider.</p>}
     </div>}
     {(panel === "voice" || inCall) && <section id={panelId + "-voice"} aria-label="Agent voice session" className="room-composer-panel">
       <div className="flex flex-wrap items-center gap-2">
@@ -520,6 +512,11 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       {!inCall && !available.length && canUseModels && <ProjectCrew room={room.room}/>}
     </section>}
     {target.startsWith("grok-bot/") && <p className="text-xs text-muted-foreground">Sending creates a task and shares its text and included context with the bot’s relay.</p>}
+    {panel === "context" && context && !factoryMode && <section className="room-context-details room-composer-panel" aria-label="Included task context">
+      <div className="flex items-center justify-between gap-2"><strong>Included task context</strong>
+        <button type="button" className="underline" onClick={()=>{setPanel(null);input.current?.focus();}}>Close</button></div>
+      <pre>{contextText(context)}</pre>
+    </section>}
     {panel === "options" && !inCall && <section id={panelId + "-options"} aria-label="Message options" className="room-composer-panel room-composer-options">
     {canUseModels && !inCall && !context?.review && <div className="flex flex-wrap items-center gap-2">
       <ModelParticipant room={room.room} onSaved={(profiles, picked) => { setModels(profiles); changeRoute([...route, picked.author]); }} />
@@ -565,7 +562,8 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
       {recording && <div className="room-live-transcript" role="status"><Mic size={13}/>{interim || phaseLabel}
         {(!localPhase || localPhase==="requesting") && browserLink}{localPhase && <button type="button" className="ml-auto underline" onClick={discardLocal}>Discard</button>}</div>}
     </>} actions={<>
-      <PromptBoxActionsMenu disabled={sending||recording} focusEditor={()=>input.current?.focus()} actions={[
+      <PromptBoxActionsMenu triggerRef={optionsButton} disabled={sending||recording} focusEditor={()=>input.current?.focus()} actions={[
+        ...(context && !context.review && !factoryMode ? [{label:"View task context",icon:Paperclip,run:()=>setPanel("context")}] : []),
         {label:"Attach text file",icon:Paperclip,run:()=>attachmentInput.current?.click()},
         {label:"Insert goal",icon:Target,run:()=>setDraft(old=>[old.trimEnd(),"Goal: \nAcceptance criteria: "].filter(Boolean).join("\n\n"))},
         {label:"Insert plan",icon:ListTodo,run:()=>setDraft(old=>[old.trimEnd(),"Plan the work, identify the files involved, and ask before implementing."].filter(Boolean).join("\n\n"))},
@@ -573,8 +571,10 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
         {label:"Save draft for later",icon:Bookmark,disabled:!draft.trim()||!!parked,run:()=>{park({text:draft,to:target,mode});setDraft("");}},
         {label:"Message options",icon:Settings2,run:()=>setPanel(panel==="options"?null:"options")},
       ]}/>
-      {canUseModels && <label className="room-composer-address" title="Composer mode"><Workflow/><span>{factoryMode?"Factory run":"Chat"}</span><ChevronDown/>
-        <NativeSelect aria-label="Composer mode" disabled={sending||recording} value={mode} onChange={e=>changeMode(e.target.value as "chat"|"factory")}><option value="chat">Chat</option><option value="factory">Factory run</option></NativeSelect></label>}
+      {canUseModels && !inCall && <Button type="button" size="sm" variant={factoryMode ? "secondary" : "ghost"}
+        aria-pressed={factoryMode} disabled={sending || recording} onClick={()=>changeMode(factoryMode ? "chat" : "factory")}>
+        <Workflow/>{factoryMode ? "Back to chat" : "Factory run"}
+      </Button>}
       {!inCall && !factoryMode && <label className="room-composer-address" title="Choose recipient">{target ? <AgentMark agent={target}/> : <Users/>}<span className="room-composer-recipient">{target ? label(target) : context?.review ? "Reviewer" : "Team"}</span><ChevronDown/>
         <NativeSelect aria-label="Address next message to" value={target} disabled={sending||recording} onChange={e=>{setMention(null);changeRoute([...route,e.target.value]);input.current?.focus();}}>
         {!context?.review ? <option value="">Everyone in the project</option> : !target && <option value="" disabled>Choose reviewer</option>}
@@ -588,8 +588,7 @@ export function RoomComposer({ context, defaultRecipient = "", canUseModels = fa
         onClick={()=>{setVoiceOptions(false);setPanel(panel==="voice"?null:"voice");}}><Headphones/></Button>}
     </>} submit={<Button data-promptbox-submit-action="" type="submit" size="icon" className="room-composer-send" aria-label={factoryMode?"Start factory run":"Send message"} title={factoryMode?"Start factory run":"Send message"}
         disabled={!draft.trim() || sending || recording || (factoryMode && (!factory.allowed || !!factory.issue || new TextEncoder().encode(draft.trim()).length>8000)) || (!factoryMode && Boolean(context?.review)&&!target)}><ArrowUp/></Button>}
-      footer={<div className="room-composer-footer"><span><FolderGit2/>{room.label}</span><span><Laptop/>{canUseModels?"This computer":"Paired device"}</span>
-        <span>{factoryMode?"Factory · "+(factory.allowed?"Draft PR allowed":"Review permissions"):context?"Task context":"Project conversation"}</span></div>}/>
+    />
     {factoryMode && new TextEncoder().encode(draft.trim()).length>8000 && <p role="alert" className="text-xs text-destructive">Shorten the brief to 8,000 UTF-8 bytes.</p>}
     {voiceOptions && !recording && <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
       {browserLink}{serviceChoice}<span className="min-w-40 flex-1">{probingSpeech ? "Checking available speech services…" : canDictate ? speechNotice + " Review the transcript before sending." : !window.isSecureContext ? "Open the desktop app, localhost or an HTTPS connection to use your microphone." : probeFailed ? "Could not reach the local speech service. Check the desktop connection and try again." : "Speech input is unavailable here. Try the local desktop app or a browser that supports speech recognition."}</span>

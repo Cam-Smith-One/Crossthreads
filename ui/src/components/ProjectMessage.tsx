@@ -1,3 +1,4 @@
+import { Markdown } from "@/lib/markdown";
 import { AgentMark } from "@/components/AgentMark";
 import { ArrowRight, Check, ChevronRight, CircleAlert, Clock3, ExternalLink, GitCommitHorizontal, GitPullRequest, ListChecks, Workflow } from "lucide-react";
 import { projectActivity, type ProjectActivity } from "@/lib/projectActivity";
@@ -36,9 +37,10 @@ function linkedText(text: string) {
 }
 function MessageBody({text}: {text:string}) {
   const long = text.length > 1300 || text.split("\n").length > 15;
-  if (!long) return <div className="project-message-text">{linkedText(text)}</div>;
+  if (!long) return <Markdown className="project-message-text" source={text}/>;
   const lead = text.split("\n").slice(0,5).join("\n").slice(0,420).trimEnd();
-  return <div className="project-message-text">{linkedText(lead)}<details className="project-more"><summary>Read full message</summary><div>{linkedText(text.slice(lead.length))}</div></details></div>;
+  return <div className="project-message-text"><Markdown className="project-message-preview" source={lead}/>
+    <details className="project-more"><summary>Read full message</summary><Markdown source={text}/></details></div>;
 }
 
 // Activity icon/text rows and bounded output disclosure adapted from get-bb/bb
@@ -55,7 +57,7 @@ function ActivityReceipt({item,message,task,label}:{item:ProjectActivity;message
   const summary=item.summary && friendlyAgentText(item.summary,label);
   return <div className="agent-activity" data-state={item.state}>
     <div className={"agent-activity-heading "+activityHeadingClass[item.state]}><Icon size={15} aria-hidden="true"/><strong>{item.title}</strong></div>
-    {summary && <p className="agent-activity-summary">{linkedText(summary.length>260 ? summary.slice(0,257).trimEnd()+"…" : summary)}</p>}
+    {summary && <Markdown className="agent-activity-summary" source={summary.length>260 ? summary.slice(0,257).trimEnd()+"…" : summary}/>}
     {(item.commit || item.pull || task) && <div className="agent-activity-meta">
       {item.commit && <code title={item.commit}><GitCommitHorizontal size={13}/>{item.commit.slice(0,12)}</code>}
       {item.pull && <a href={item.pull} target="_blank" rel="noreferrer">Draft PR #{item.pull.split("/").pop()}<ExternalLink size={12}/></a>}
@@ -67,13 +69,13 @@ function ActivityReceipt({item,message,task,label}:{item:ProjectActivity;message
   </div>;
 }
 
-export function ProjectMessage({message:m, grouped, label, tasks}: {
-  message: RoomMessage; grouped:boolean; label:(alias:string)=>string; tasks:RoomTask[];
+export function ProjectMessage({message:m, grouped, label, tasks, currentTask}: {
+  message: RoomMessage; grouped:boolean; label:(alias:string)=>string; tasks:RoomTask[]; currentTask?:string;
 }) {
   const author = m.device ? m.author + "@" + m.device : m.author;
   const name = m.human ? "You" : label(author);
   const item = projectActivity(m.author,m.text,m.human);
-  const task = item && tasks.find(t=>t.id===item.task);
+  const task = item && item.task !== currentTask && tasks.find(t=>t.id===item.task);
   const time = new Date(m.ts * 1000);
   return <article className="project-message" data-human={m.human} data-grouped={grouped} aria-label={"Message from " + name}>
     {!grouped && <span className="project-avatar" aria-hidden="true" data-tone={m.human ? "you" : identityTone(author)}>{initials(name)}</span>}

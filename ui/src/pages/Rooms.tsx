@@ -7,7 +7,8 @@ import * as React from "react";
 import { ArrowDown, AudioLines, ChevronDown, FolderGit2, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, Users, X } from "lucide-react";
 import { getRooms, type RoomView } from "@/api";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { ProjectMessage, initials, identityTone } from "@/components/ProjectMessage";
+import { ProjectTimeline } from "@/components/ProjectTimeline";
+import { initials, identityTone } from "@/components/ProjectMessage";
 import "./project-chat.css";
 import { ProjectSubagents } from "@/components/ProjectSubagents";
 import { ProjectThreads } from "@/components/ProjectThreads";
@@ -50,6 +51,7 @@ function dayLabel(ts: number): string {
 }
 
 export function RoomsPage({
+  navigation,
   active,
   onError,
   canPost,
@@ -60,6 +62,7 @@ export function RoomsPage({
   onListening,
   onAsks,
 }: {
+  navigation?:React.ReactNode;
   active: boolean;
   onError: (m: string) => void;
   canPost: boolean;
@@ -192,8 +195,6 @@ export function RoomsPage({
   const relevant = task || byRecent.find(t=>t.status==="blocked") || byRecent.find(t=>t.status==="doing") || byRecent.find(t=>t.status==="todo") || byRecent.find(t=>t.status==="done");
   const activeAgents = [...(current?.agents || [])].sort((a,b)=>Number(b.listening) - Number(a.listening));
   const pending = canManageCrew ? current?.asks_here?.length ?? 0 : 0;
-  const participantName = relevant?.owner ? label(relevant.owner) : "";
-  const nextStep = relevant && ({todo:participantName ? "Waiting for " + participantName + " to start" : "Choose someone to take this task", doing:participantName ? participantName + " is working on it" : "Work in progress", blocked:participantName ? participantName + " needs help" : "This task needs help", done:participantName ? participantName + " returned the result" : "Result returned", cancelled:"Choose another task"})[relevant.status];
   const changed = () => refresh().catch(() => setRoomsError(true));
 
   function inspect(tab: typeof panel) { setPanel(tab); setDetails(true); }
@@ -224,17 +225,17 @@ export function RoomsPage({
 
   return <AgentTools.Provider value={current?.agent_tools ?? {}}><section className="project-thread" aria-label="Projects">
     <header className="project-thread-bar">
-      <div className="project-location"><FolderGit2 size={16}/><span>Projects</span>
-        {list.length > 0 && <><span aria-hidden="true">/</span><label className="project-switch">
+      <div className="project-location">{navigation}<FolderGit2 size={16}/>{!list.length && <span>Projects</span>}
+        {list.length > 0 && <label className="project-switch">
           <select aria-label="Switch project" value={selected || ""} onChange={e=>{setSelected(e.target.value); window.location.hash="/rooms/"+encodeURIComponent(e.target.value);}}>
             {selected && !current && <option value={selected}>Unavailable project</option>}
             {list.map(r=><option key={r.room} value={r.room}>{r.label}</option>)}
-          </select><ChevronDown size={12}/></label></>}
+          </select><ChevronDown size={12}/></label>}
       </div>
       <div className="project-utilities">
         {canManageCrew && current && <ProjectCrew key={current.room} room={current.room}/>}
         {canPost && <details className="project-call-settings"><summary aria-label="Call settings"><AudioLines size={15}/><span>Calls</span></summary><div>{incoming}</div></details>}
-        {current && <Button size="sm" variant="ghost" aria-expanded={details} onClick={()=>setDetails(!details)}><PanelRightOpen/>Inspector</Button>}
+
       </div>
     </header>
     {roomsError && <p role="status" className="project-alert">Project updates paused. Reconnecting…</p>}
@@ -244,23 +245,24 @@ export function RoomsPage({
         {canManageCrew ? <ProjectCrew key={selected || "new"} room={selected || undefined}/> : <Button asChild variant="outline"><a href="#/threads">Go to Agent desk</a></Button>}
         <details><summary>Using an existing agent terminal?</summary><p>Open the project and ask your agent to run <code>/crossthreads listen</code>. To wake the agent when work arrives, install its hooks.</p><CommandLine cmd="crossthreads hooks install"/></details>
       </div> : <>
-        <ProjectThreads key={current.room} canIndex={canManageCrew} projectView={current} selected={taskId} onTeam={()=>inspect("team")} onThread={onOpenThread}>
+        <ProjectThreads key={current.room} canIndex={canManageCrew} projectView={current} selected={taskId} onThread={onOpenThread}>
         <div className="project-workbench"><div className="project-chat-column">
         <header className="project-thread-heading">
-          <div className="project-title"><h1>{task ? task.title : current.label}</h1>
-            {taskId && <a href={"#/rooms/"+encodeURIComponent(current.room)}>Full conversation</a>}</div>
-          <button className="project-participants" onClick={()=>inspect("team")} aria-label="View project participants">
-            {activeAgents.slice(0,3).map(a=><span key={a.name} className="project-agent-chip"><AgentMark agent={a.name}/>{label(a.name)}</span>)}
-            {activeAgents.length>3 && <span>+{activeAgents.length-3}</span>}
-            {!activeAgents.length && <span>No agents have joined</span>}
-            {listening.length > 0 && <span className="project-live">{listening.length} listening</span>}
-          </button>
+          <div className="project-title">
+            <h1>{task ? task.title : "Project chat"}</h1>
+            <div className="project-heading-actions">
+              <button type="button" title="View project participants" className="project-team-link" onClick={()=>inspect("team")}>
+                <Users size={15}/> Team{listening.length>0 && <span className="project-live">{listening.length} listening</span>}
+              </button>
+              <button type="button" title="Discussion details" aria-expanded={details} className="project-team-link" onClick={()=>{if(details)setDetails(false);else inspect(task && canManageCrew ? "changes" : "tasks");}}>
+                <PanelRightOpen size={15}/> Details
+              </button>
+            </div>
+          </div>
         </header>
-        {(relevant || pending > 0) && <div className="project-now">
-          <ListTodo size={17}/><div><span>{pending ? "Approval needed" : relevant?.status === "done" ? "Latest result" : "Current task"}</span><strong>{pending ? "An agent is waiting for permission to start" : task ? nextStep : relevant?.title}</strong>
-          {nextStep && !pending && !task && <small>{nextStep}</small>}</div>
-          {pending || taskId ? <Button size="sm" variant="outline" onClick={()=>inspect(pending ? "tasks" : "changes")}>{pending ? "Review request" : "Task details"}</Button> :
-            relevant && <a href={taskRoomLink(current.room,relevant.id)}>Open task</a>}
+        {pending > 0 && <div className="project-now">
+          <ListTodo size={16}/><strong>An agent is waiting for permission to start</strong>
+          <Button size="sm" variant="outline" onClick={()=>inspect("tasks")}>Review request</Button>
         </div>}
                 {canManageCrew && <StoppedFactoryRuns key={current.room} room={current.room} task={taskId} onResumed={()=>refreshMessages()}/>}
         <section aria-label="Project conversation" className="project-chat-body">
@@ -276,13 +278,7 @@ export function RoomsPage({
           {loadingMsgs && timeline.length===0 && <Skeleton className="h-12 w-2/3"/>}
           {messagesError && <p role="status" className="project-alert">Reconnecting to the conversation…</p>}
           {!loadingMsgs && !messagesError && !timeline.length && <div className="project-chat-empty"><MessagesSquare size={24}/><h2>{task ? "Start the task conversation" : "Start the conversation"}</h2><p>{task ? "Assignments, replies, and reviews for this task appear here." : listening.length ? "Your crew is listening. Send the first message below." : "Send a brief or open an agent in this project."}</p></div>}
-          {timeline.map((m,i)=>{
-            const prev=timeline[i-1];
-            const newDay=!prev || new Date(prev.ts*1000).toDateString()!==new Date(m.ts*1000).toDateString();
-            const grouped=Boolean(!newDay && prev?.author===m.author && prev.device===m.device && prev.to===m.to && prev.human===m.human && m.ts-prev.ts<120);
-            return <React.Fragment key={m.id}>{newDay && <div className="project-day"><span>{dayLabel(m.ts)}</span></div>}
-              <ProjectMessage message={m} grouped={grouped} label={label} tasks={tasks}/></React.Fragment>;
-          })}
+          <ProjectTimeline messages={timeline} currentTask={taskId} tasks={tasks} label={label} dayLabel={dayLabel}/>
         </div>
         {!atLatest && <Button size="sm" variant="outline" className="project-jump" onClick={()=>{stick.current=true;stream.current?.scrollTo({top:stream.current.scrollHeight});}}><ArrowDown/>{timeline.some(m=>m.id>readThrough) ? timeline.filter(m=>m.id>readThrough).length+" new · Jump to latest" : "Jump to latest"}</Button>}
         </section>
