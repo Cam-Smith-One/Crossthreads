@@ -120,7 +120,7 @@ function Receipt({ run }: { run: Run }) {
     {tasks.map(t => <div key={t.id} className="border-t pt-2 text-sm"><span className="font-medium">{display(t.owner)}</span> · {t.status} · {friendlyAgentText(t.title, display)}
       {t.result && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{friendlyAgentText(t.result, display)}</p>}</div>)}
     {reply && <p className="whitespace-pre-wrap border-t pt-2 text-sm"><strong>{display(lead)}</strong> · {friendlyAgentText(reply.text, display)}</p>}
-    {offline && <p className="text-xs text-warning">Room updates paused. Reconnecting…</p>}
+    {offline && <p className="text-xs text-warning">Project updates paused. Reconnecting…</p>}
   </div>;
 }
 
@@ -138,6 +138,8 @@ export function ProjectCrew() {
   const [busy, setBusy] = useState("");
   const [gitBusy, setGitBusy] = useState(false);
   const lock = useRef(false);
+  const [checks, setChecks] = useState<{key: string; rows: {name:string; error?:string}[]}>();
+  const checkKey = JSON.stringify([project.trim(),members,lead,goal.trim()]);
   const display = useProjectAgentName(run?.room ?? "");
 
   function save(next: Run | null) {
@@ -178,6 +180,31 @@ export function ProjectCrew() {
     if (lead === alias) setLead(remaining[0].alias);
   }
 
+  async function prepareTeam() {
+    setChecks(undefined);
+    const roster = members.map(m => ({ ...m, name: m.name.trim() }));
+    const names = roster.map(m => m.name.normalize("NFKC").toLocaleLowerCase());
+    if (names.some(n => !n) || new Set(names).size !== names.length) throw new Error("Give each agent a distinct name so you can address it by voice.");
+    const leader = roster.find(m => m.alias === lead)!;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, "0")).join("");
+    setBusy("Checking your agents…");
+    const results = await Promise.allSettled(roster.map(m => crewSession(project.trim(), m, leader, roster, goal.trim(), id, false)));
+    const rows = results.map((r,i) => ({name:roster[i].name, error:r.status === "rejected" ? String(r.reason).replace(/^Error:\s*/, "") : undefined}));
+    setChecks({key:checkKey,rows});
+    const receipts = results.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
+    if (receipts.length !== roster.length) throw new Error("Resolve the setup issues above or remove the unavailable agents, then check again.");
+    const first = receipts[0];
+    if (!first.room || receipts.some((r, i) => r.room !== first.room || r.project !== first.project || r.agent !== address(roster[i], id)))
+      throw new Error("The agents resolved different projects or addresses. Check the folder and try again.");
+    return { id, project:first.project, room:first.room, lead, members:roster, goal:goal.trim(), opened:[] as string[] };
+  }
+  async function checkAgents() {
+    if (lock.current) return;
+    lock.current=true; setError("");
+    try { await prepareTeam(); } catch (e) { setError(String(e).replace(/^Error:\s*/, "")); }
+    finally { lock.current=false; setBusy(""); }
+  }
+
   async function start() {
     if (lock.current) return;
     lock.current = true;
@@ -185,17 +212,7 @@ export function ProjectCrew() {
     try {
       let next = run;
       if (!next) {
-        const roster = members.map(m => ({ ...m, name: m.name.trim() }));
-        const names = roster.map(m => m.name.normalize("NFKC").toLocaleLowerCase());
-        if (names.some(n => !n) || new Set(names).size !== names.length) throw new Error("Give each agent a distinct name so you can address it by voice.");
-        const leader = roster.find(m => m.alias === lead)!;
-        setBusy("Checking your agents…");
-        const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, "0")).join("");
-        const checks = await Promise.all(roster.map(m => crewSession(project.trim(), m, leader, roster, goal.trim(), id, false)));
-        const first = checks[0];
-        if (!first.room || checks.some((r, i) => r.room !== first.room || r.project !== first.project || r.agent !== address(roster[i], id)))
-          throw new Error("The agents resolved different projects or addresses. Check the folder and try again.");
-        next = { id, project: first.project, room: first.room, lead, members: roster, goal: goal.trim(), opened: [] };
+        next = await prepareTeam();
         remember(next, project.trim());
         save(next);
       }
@@ -204,7 +221,7 @@ export function ProjectCrew() {
         if (next.opened.includes(member.alias)) continue;
         setBusy("Opening " + member.name + "…");
         const result = await crewSession(next.project, member, leader, next.members, next.goal, next.id, true);
-        if (result.room !== next.room || result.agent !== address(member, next.id)) throw new Error("The launch returned a different room or participant. Check the agent terminal.");
+        if (result.room !== next.room || result.agent !== address(member, next.id)) throw new Error("The launch returned a different project or participant. Check the agent terminal.");
         next = { ...next, opened: [...next.opened, member.alias] };
         save(next);
       }
@@ -217,7 +234,7 @@ export function ProjectCrew() {
   const disabled = !!busy || gitBusy;
   return <Dialog open={open} onOpenChange={v => { if (!lock.current && !gitBusy) setOpen(v); }}>
     <DialogTrigger asChild><Button className="desk-primary"><Users />{run ? "My project crew" : "Connect a project"}</Button></DialogTrigger>
-    <DialogContent className="max-w-xl">
+    <DialogContent className="max-h-[88dvh] max-w-xl overflow-y-auto">
       <DialogHeader><DialogTitle>{run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
         <DialogDescription>{run ? "Follow the conversation here. Sign-in and tool approval prompts appear in each agent’s terminal."
           : step === "project" ? "Choose a Git repository or a folder on this computer." : "Give each agent a name you’ll remember when you talk to it."}</DialogDescription>
@@ -225,7 +242,7 @@ export function ProjectCrew() {
       {run ? <>
         <p className="flex items-center gap-2 text-sm"><FolderGit2 className="size-4 shrink-0" /><span className="break-all">{run.project}</span></p>
         <Receipt key={run.id} run={run} />
-        {ready && <div className="flex flex-wrap gap-2"><Button asChild><a href={roomLink}><Radio />Open conversation</a></Button>
+        {ready && <div className="flex flex-wrap gap-2"><Button asChild><a href={roomLink}><Radio />Open project workspace</a></Button>
           <Button asChild variant="outline"><a href={roomLink + "?voice=" + encodeURIComponent(run.lead + "-" + run.id)}><Headphones />Talk to {display(run.lead + "-" + run.id, run.members.find(m => m.alias === run.lead)?.name)}</a></Button></div>}
       </> : step === "project" ? <>
         <GitProjectPicker onSelect={setProject} onBusyChange={setGitBusy} disabled={!!busy} />
@@ -257,6 +274,12 @@ export function ProjectCrew() {
         {members.length > 1 && <label className="desk-field">Who should lead?<NativeSelect value={lead} disabled={disabled} onChange={e => setLead(e.target.value)}>{members.map(m => <option key={m.alias} value={m.alias}>{m.name || LABEL[m.tool]}</option>)}</NativeSelect></label>}
         <p className="text-xs text-muted-foreground">Agents share the selected folder and keep their own connectors and permissions.{members.some(m => m.tool === "gemini-cli") && " Gemini adds its room connection to .gemini/settings.json."}{members.some(m => m.tool === "grok-build") && " Grok adds its room connection to .grok/config.toml."}</p>
         <label className="desk-field">First assignment<Textarea rows={2} value={goal} disabled={disabled} onChange={e => setGoal(e.target.value)} /></label>
+        <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium">Agent readiness</span>
+            <Button variant="outline" size="sm" disabled={disabled || !goal.trim() || members.some(m => !m.name.trim())} onClick={checkAgents}>Check agents</Button></div>
+          {checks?.key === checkKey ? <ul aria-live="polite" className="space-y-1 text-xs">{checks.rows.map(r=><li key={r.name} className={r.error ? "text-destructive" : ""}><strong>{r.name}</strong> · {r.error || "CLI ready to open"}</li>)}</ul> :
+            <p className="text-xs text-muted-foreground">Check the project folder and selected CLIs without opening a terminal. You can confirm your account after launch.</p>}
+        </div>
       </>}
       {!busy && error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {!ready && (run || step === "agents") && <Button disabled={disabled || (!run && (!goal.trim() || members.some(m => !m.name.trim())))} onClick={start}>

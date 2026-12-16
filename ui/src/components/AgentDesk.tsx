@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowRight, AudioLines, Check, Copy, Headphones, Radio, Send } from "lucide-react";
+import { ArrowRight, AudioLines, BookOpen, Check, Copy, FolderGit2, Radio, Send } from "lucide-react";
 import { postToRoom, type RoomView } from "@/api";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { Button } from "@/components/ui/button";
@@ -75,7 +75,7 @@ function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (messag
         <NativeSelect value={roomId} onChange={e => selectRoom(e.target.value)} disabled={busy}>
           <option value="">My agent’s chat</option>
           {rooms.filter(r => r.room === roomId || r.agents.some(a => a.listening)).map(r => <option key={r.room} value={r.room}>{r.label}</option>)}
-          {roomId && !selected && <option value={roomId}>Room unavailable</option>}
+          {roomId && !selected && <option value={roomId}>Project unavailable</option>}
         </NativeSelect>
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -102,12 +102,12 @@ function BriefComposer({ rooms, onError }: { rooms: RoomView[]; onError: (messag
       <label className="desk-field">What should they work on?
         <Textarea value={goal} onChange={e => setGoal(e.target.value)} rows={4} placeholder="Give the crew a goal and tell them what a good result looks like." disabled={busy} />
       </label>
-      <p className="text-sm text-muted-foreground" aria-live="polite">{roomId ? "The brief goes to your lead in the room transcript." : `Paste the brief into ${lead.trim() || "your agent"}’s chat with Crossthreads connected and the project open.`}</p>
+      <p className="text-sm text-muted-foreground" aria-live="polite">{roomId ? "The brief goes to your lead in this project’s conversation." : `Paste the brief into ${lead.trim() || "your agent"}’s chat with Crossthreads connected and the project open.`}</p>
       {manualCopy && !roomId && <label className="desk-field">Select and copy your brief
         <Textarea readOnly rows={4} value={brief} onFocus={e => e.target.select()} autoFocus />
       </label>}
       <Button onClick={submit} disabled={!ready || busy}>{roomId ? <Send /> : copied ? <Check /> : <Copy />}
-        {busy ? "Working…" : roomId ? "Send brief and open room" : copied ? "Brief copied" : "Copy crew brief"}
+        {busy ? "Working…" : roomId ? "Send brief and open project" : copied ? "Brief copied" : "Copy crew brief"}
       </Button>
     </DialogContent>
   </Dialog>;
@@ -121,14 +121,14 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
     <header className="desk-heading">
       <div className="desk-label"><AudioLines size={16} /> Crossthreads</div>
       <div className="desk-presence" data-live={Boolean(first)}>
-        <Radio size={14} /><span>{rooms === null ? "Checking rooms…" : first ? `${live.length} live ${live.length === 1 ? "room" : "rooms"}` : "No agents listening"}</span>
+        <Radio size={14} /><span>{rooms === null ? "Checking projects…" : first ? `${live.length} live ${live.length === 1 ? "project" : "projects"}` : "No agents listening"}</span>
         {first && <a href={roomUrl} title={first.label}><span>{first.label}</span><ArrowRight size={12} /></a>}
       </div>
     </header>
     <div className="desk-intro">
       <div className="desk-copy">
         <h1 id="desk-title">Agent desk</h1>
-        <p>Give one agent the lead. Join the room when you want to talk to the crew.</p>
+        <p>Connect a project, choose a lead, and follow the crew’s tasks and reviews in Projects.</p>
       </div>
       <div className="thread-weave" aria-hidden="true" />
     </div>
@@ -137,7 +137,20 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
       {canLaunch && <ModelParticipant />}
       {canLaunch && <GrokBot />}
       {canPost && <BriefComposer rooms={rooms ?? []} onError={onError} />}
-      <Button asChild variant="outline" className="desk-room"><a href={roomUrl}><Headphones /> {first ? "Join live room" : "Open agent rooms"}</a></Button>
+      <Button asChild variant="outline" className="desk-room"><a href="#/rooms"><FolderGit2 /> Open Projects</a></Button>
     </div>
+    {canLaunch && <div className="desk-help"><Dialog>
+      <DialogTrigger asChild><Button variant="link" size="sm"><BookOpen/>Setup guide</Button></DialogTrigger>
+      <DialogContent><DialogHeader><DialogTitle>Set up your first project</DialogTitle>
+        <DialogDescription>Start with one local agent or add a second agent to try a handoff.</DialogDescription></DialogHeader>
+        <ol className="list-decimal space-y-3 pl-5 text-sm">
+          <li><strong>Prepare your agents.</strong> Install the command-line apps you want to use. Open each once in a terminal and sign in with your account.</li>
+          <li><strong>Connect a project.</strong> Choose the local folder from Home, name your agents and pick a lead. Use <strong>Check agents</strong> to verify the folder and CLIs before opening any terminals.</li>
+          <li><strong>Start project.</strong> Try the suggested README assignment. Approve any sign-in or tool prompts in the terminals and keep them open while the crew works.</li>
+          <li><strong>Open Projects.</strong> Choose your project to see its conversation and task workspaces. Open a task to inspect its changes or ask a reviewer. Use the voice picker to talk directly to an agent.</li>
+        </ol>
+        <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><a href="#/settings/start">Open setup settings</a></Button><Button asChild variant="outline"><a href="#/rooms">Open Projects</a></Button></div>
+      </DialogContent>
+    </Dialog></div>}
   </section>;
 }
