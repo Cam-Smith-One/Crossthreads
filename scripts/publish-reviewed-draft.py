@@ -172,8 +172,19 @@ def code_checks(tree, base, head):
         npm = shutil.which("npm")
         if npm:
             runtimes.extend(p for p in Path(npm).resolve().parents if p.name == "npm" and (p / "package.json").is_file())
+        sdk = None
         if sys.platform == "darwin":
-            runtimes.append(Path("/Library/Developer/CommandLineTools"))
+            developer = Path("/Library/Developer/CommandLineTools")
+            sdk = developer / "SDKs/MacOSX.sdk"
+            if not sdk.is_dir() and Path("/usr/bin/xcode-select").exists():
+                developer = Path(command(["/usr/bin/xcode-select", "--print-path"], temp).decode().strip())
+                sdk = developer / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+            runtimes.extend([developer, Path("/System/Library/OpenSSL")])
+            clang_bin = developer / "usr/bin"
+            if not (clang_bin / "clang").exists():
+                clang_bin = developer / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            if (clang_bin / "clang").exists():
+                tool_dirs.insert(0, clang_bin)
         for path in [*tool_dirs, *runtimes]:
             if path.exists():
                 roots[str(path)] = "read"
@@ -192,6 +203,8 @@ def code_checks(tree, base, head):
                "PATH": os.pathsep.join(map(str, tool_dirs)), "CARGO_HOME": str(cargo_home),
                "CARGO_NET_OFFLINE": "true", "RUSTUP_HOME": str(home / ".rustup"),
                "npm_config_cache": str(npm_cache), "npm_config_offline": "true", "CI": "1"}
+        if sdk and sdk.is_dir():
+            env["SDKROOT"] = str(sdk.resolve())
         cmd = [codex, "sandbox", "-P", "release_check", "-C", str(temp), "--", "/bin/bash", "-c",
                'cd -- "$1" && exec /bin/bash scripts/check.sh', "ct-release-check", str(tree)]
         # The launcher passes no auth environment or user-supplied command.
