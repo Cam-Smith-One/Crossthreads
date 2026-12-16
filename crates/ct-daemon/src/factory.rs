@@ -261,6 +261,8 @@ impl Daemon {
                 .arg(repo)
                 .arg("--base")
                 .arg(&base)
+                .arg("--expected-head")
+                .arg(head)
                 .arg("--publish-draft")
                 .current_dir(&run)
                 .env("CROSSTHREADS_ADDR", addr.to_string())

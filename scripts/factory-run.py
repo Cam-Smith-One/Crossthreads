@@ -119,6 +119,9 @@ def run(opts, path):
     require(re.fullmatch(r"[0-9a-f]{8,32}",opts.run_id),"Use an 8–32 digit lowercase hexadecimal run ID.")
     brief = Path(opts.request).read_text().strip()
     require(1 <= len(brief) <= 8000,"The brief must contain 1–8000 characters.")
+    initial_head = git(project,"rev-parse","HEAD")
+    if opts.expected_head:
+        require(initial_head == opts.expected_head, "The selected checkout moved before the run started.")
     roles = aliases(opts)
     for name in ["claude","codex"]:
         require(shutil.which(name),f"Install and sign in to {name} locally.")
@@ -135,7 +138,7 @@ def run(opts, path):
                         partner="codex",run_id=opts.run_id,goal=brief[:1000],launch=False)
         s={"run":opts.run_id,"project":str(project),"room":preflight["room"],"mcp":str(Path(mcp).resolve()),
            "lead":roles[0],"worker":roles[1],"reviewer":roles[2],"fingerprint":fingerprint,
-           "start":git(project,"rev-parse","HEAD"),"publish":opts.publish_draft,"session":str(uuid.uuid4())}
+           "start":initial_head,"publish":opts.publish_draft,"session":str(uuid.uuid4())}
         save(path,s)
     if s.get("finished"):
         print(json.dumps({"phase":"completed", "room":s["room"],"task":s["task"],"head":s["head"],"url":s.get("url")}),flush=True)
@@ -213,6 +216,7 @@ def main():
     parser.add_argument("--state-dir")
     parser.add_argument("--repo")
     parser.add_argument("--base")
+    parser.add_argument("--expected-head")
     parser.add_argument("--publish-draft",action="store_true")
     args=parser.parse_args()
     folder=Path(args.state_dir or tempfile.mkdtemp(prefix="crossthreads-factory-"))
