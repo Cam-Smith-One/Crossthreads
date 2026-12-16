@@ -2,7 +2,29 @@
 
 This standalone Node.js service sends a Crossthreads task to a named Grok Bot routine and receives its answer. It needs Node 24 or newer and a persistent local volume for SQLite. The desktop makes outbound requests to the relay. The Bot's computer must be able to reach the relay's HTTPS callback endpoint.
 
-## Connect an existing Bot
+## Guided local setup
+
+Use **Python 3.8+** and **Node.js 24+** from the repository root. Try the production relay with a simulated routine first.
+
+```sh
+python3 scripts/grok-bot.py self-test
+```
+
+A passing test sends a synthetic task over loopback, posts its answer, restarts the relay and checks the stored result. The fixture uses a temporary database. It requires no account, credentials, running desktop, or internet access.
+
+### Connect a live routine from macOS or Linux
+
+1. Arrange an HTTPS callback origin that **the Bot’s computer can reach** through a reverse proxy you control. For a desktop on the relay machine, the proxy only needs to forward `POST /v1/results/<id>` to `http://127.0.0.1:8787`. The helper binds the relay to loopback. You manage the proxy, certificate and network access separately.
+2. Ask your Grok Bot to create a webhook-triggered routine. Open **Webhook** in the routine and copy the **POST URL** and **key**. Leave the routine active and ensure its trigger accepts the project task payload. [Official Grok Bot routine triggers](https://docs.grok.com/grok-bot/routine-triggers)
+3. Run `python3 scripts/grok-bot.py setup`. Enter the callback origin, a bot name, and the routine credentials. The terminal hides both the webhook URL and key. On confirmation it saves a private config and generates a separate desktop bearer. Paste the **routine instruction** printed at the end into the Bot routine. It includes your chosen callback origin.
+4. Run `python3 scripts/grok-bot.py start` and keep that terminal open. In a second terminal run `python3 scripts/grok-bot.py connect`. It shows your room settings and asks before copying the desktop bearer to your clipboard. In **Project Desk → project room → Grok Bot**, enter the local relay URL, bot name and bearer, then save.
+5. Create a small task such as “Reply with your Bot name,” and choose **Send task to bot**. The Bot receives that task’s title and brief. Its answer appears in the room and task. To let agents assign future tasks to it, enable **Let agents delegate** in that room.
+
+The helper stores `relay.json` (mode `0600`) and the task database in an owner-only directory. On macOS it uses `~/Library/Application Support/Crossthreads Grok Bot Relay`. On Linux it uses `$XDG_CONFIG_HOME/crossthreads/grok-bot-relay` or `~/.config/crossthreads/grok-bot-relay`. To change a webhook or rotate the webhook key, stop the local relay, run `setup --replace`, and restart it. This retains the desktop bearer and task history. Linux clipboard support uses `wl-copy` or `xclip`.
+
+If a real task stays pending, check the routine’s chat for the run, then verify the Bot can reach the exact callback origin in its instructions. A webhook acceptance confirms delivery. The task completes when the relay receives the authenticated answer.
+
+## Manual deployment
 
 1. Ask the Bot to create a webhook-triggered routine. Open the routine's **Webhook** section and copy its official POST URL and webhook key into the relay operator's secret store. Choose an alias such as `reviewer`. Keep the routine active and ensure its filters accept the relay's JSON payload. [Official Grok Bot routine trigger documentation](https://docs.grok.com/grok-bot/routine-triggers)
 2. Set the routine instruction to read `task.title` and `task.brief`, perform the requested work, and submit the final answer from the Bot's computer. Pin the expected callback origin to your relay hostname in the routine instruction. For a matching origin, POST `{"answer":"..."}` to `callback.url` with `Content-Type: application/json` and `Authorization: Bearer <callback.bearer>`. Keep this task-scoped bearer out of transcripts, answers, logs and third-party requests. Respect normal Bot approvals.

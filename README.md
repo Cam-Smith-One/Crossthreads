@@ -52,6 +52,8 @@ For a clean committed change, **Request commit review** asks the selected native
 
 **Grok Build** runs the local coding CLI. **Grok Bot** connects a named persistent Bot through its routine webhook. A separate relay dispatches tasks, accepts task-specific answers and holds them until Project Desk reconnects. Set up the relay and Bot routine before connecting it to a room. Enabling automatic routing in that room lets a lead assign new tasks directly to the Bot. The running desktop daemon collects results even with the browser closed. [Grok Bot relay setup](services/grokbot-relay/README.md)
 
+Try the Bot relay locally from the checkout with `python3 scripts/grok-bot.py self-test` (Node.js 24+). To connect your own webhook routine on macOS or Linux, run `python3 scripts/grok-bot.py setup`. It prompts privately for credentials and generates a desktop bearer. A live Bot needs a reachable HTTPS callback origin. [Local setup guide](services/grokbot-relay/README.md#guided-local-setup)
+
 ## Working with a lead agent
 
 Open **Home → Connect a project**. Choose an existing checkout, browse repositories accessible to your signed-in GitHub CLI, clone a Git URL, or enter a local folder. Cloning creates a checkout under the parent folder you choose.
