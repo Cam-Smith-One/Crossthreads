@@ -75,7 +75,7 @@ export function ProjectMessage({message:m, grouped, label, tasks, currentTask}: 
   const author = m.device ? m.author + "@" + m.device : m.author;
   const name = m.human ? "You" : label(author);
   const item = projectActivity(m.author,m.text,m.human);
-  const task = item && item.task !== currentTask && tasks.find(t=>t.id===item.task);
+  const task = item?.task && item.task !== currentTask ? tasks.find(t=>t.id===item.task) : undefined;
   const time = new Date(m.ts * 1000);
   return <article className="project-message" data-human={m.human} data-grouped={grouped} aria-label={"Message from " + name}>
     {!grouped && <span className="project-avatar" aria-hidden="true" data-tone={m.human ? "you" : identityTone(author)}>{initials(name)}</span>}
