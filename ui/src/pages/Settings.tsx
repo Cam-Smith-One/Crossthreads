@@ -1,3 +1,4 @@
+import {AgentVoiceSettings} from "@/components/AgentVoiceSettings";
 // Settings: Get started (what's set up on this computer and the one click or
 // command that turns on the rest), Models, Index and Help. Also the slim
 // set-up banner the Home page shows while essentials are missing.
@@ -261,7 +262,7 @@ export function SetupNudge({
 
 // --- The page --------------------------------------------------------------------
 
-type Tab = "start" | "models" | "index" | "help";
+type Tab = "start" | "models" | "voices" | "index" | "help";
 
 export function SettingsPage({
   tab,
@@ -269,7 +270,7 @@ export function SettingsPage({
   go,
   onError,
 }: {
-  tab: "start" | "models" | "index" | "help";
+  tab: "start" | "models" | "voices" | "index" | "help";
   onTab: (t: string) => void;
   go: (page: string, sub?: string) => void;
   onError: (msg: string) => void;
@@ -319,6 +320,7 @@ export function SettingsPage({
         options={[
           { value: "start", label: "Get started", dot: setupLeft > 0 },
           { value: "models", label: "Models" },
+          { value: "voices", label: "Voices" },
           { value: "index", label: "Index" },
           { value: "help", label: "Help" },
         ]}
@@ -334,6 +336,7 @@ export function SettingsPage({
           onError={onError}
         />
       )}
+      {tab === "voices" && <AgentVoiceSettings/>}
       {tab === "models" && <Models onError={onError} />}
       {tab === "index" && (
         <IndexTab status={status} sessions={sessions} toolChips={toolChips} reindexing={reindexing} lastIndex={lastIndex} onReindex={runReindex} />

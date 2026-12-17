@@ -50,7 +50,7 @@ import { cn } from "@/lib/utils";
 type Page = "threads" | "rooms" | "search" | "insights" | "devices" | "settings";
 const PAGES: Page[] = ["threads", "rooms", "search", "insights", "devices", "settings"];
 type InsightsTab = "overview" | "weekly" | "themes" | "analyses";
-type SettingsTab = "start" | "models" | "index" | "help";
+type SettingsTab = "start" | "models" | "voices" | "index" | "help";
 
 interface Toast {
   id: number;
@@ -369,7 +369,7 @@ export function App() {
             {page === "devices" && <DevicesPage onError={onError} onToast={onToast} />}
             {page === "settings" && (
               <SettingsPage
-                tab={(["start", "models", "index", "help"].includes(sub) ? sub : "start") as SettingsTab}
+                tab={(["start", "models", "voices", "index", "help"].includes(sub) ? sub : "start") as SettingsTab}
                 onTab={(t) => go("settings", t)}
                 go={go}
                 onError={onError}

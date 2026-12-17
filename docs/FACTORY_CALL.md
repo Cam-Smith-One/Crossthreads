@@ -5,14 +5,22 @@ Connect the repository from **Home → Connect a project** and select its local 
 ## Set up audio
 
 1. On macOS, open [Start local voice.command](../scripts/Start%20local%20voice.command). The first launch downloads the Pocket TTS executable and English voice model. Leave the server window open.
-2. In the project composer, open voice setup, choose **Pocket TTS** under **Voice output**, then select **Preview voice**. Pocket TTS speaks replies. **Speech service** selects the microphone transcription engine. Use local speech when the app reports it available for your Mac.
+2. Open **Settings → Voices** to choose and preview the Pocket TTS presets for the lead, worker and reviewer. You can also choose a voice for a named project participant. Voice choices are saved in this browser. In the composer’s voice settings, **Speech service** controls microphone transcription. Choose local speech when the app reports it available for your Mac.
 3. Allow microphone access in your browser. If the embedded browser stalls, choose **Open in system browser** from voice setup and grant access in the signed-in tab.
 
-![Composer voice output set to Pocket TTS, with a Preview voice button](../.github/assets/screenshot-pocket-tts.png)
+![Voice settings showing role presets and an example project participant](../.github/assets/screenshot-voice-settings.png)
+
+## Talk to an agent or dictate a message
+
+![The compact project composer with separate Dictate and Discuss buttons](../.github/assets/screenshot-compact-composer.png)
+
+Use **Discuss** to choose a listening agent and start a two-way voice session. Say **“switch to”** and the name shown in Projects to talk to another agent, or **“return to lead”** to return to the first agent. Pocket TTS speaks their replies using their assigned voices.
+
+Use **Dictate** to put spoken words into the message draft. Edit them and send when you’re ready.
 
 ## Give Claude a task and follow the work
 
-1. From **Projects**, select **Give Claude a task**. Check the checkout, PR base and the lead, worker and reviewer names. Select **Start hands-free call** and describe the desired change and how to verify it.
+1. Open the project and choose **Discuss → Open factory call**, or select **New** in the project conversation list. Check the checkout, PR base and the lead, worker and reviewer names. Select **Start hands-free call** and describe the desired change and how to verify it.
 2. Listen to the readback, including the PR destination. Say **“confirm factory run”** when it matches what you want.
 3. Wait for the worker-ready message, then say **“switch to Codex.”** Use the worker’s displayed name if it differs. Pause between questions to hear the replies, then say **“back to Claude”** to return control to the lead.
 4. Follow the task thread. Its **Run record** shows the implementation commit, the reviewer’s decision on that revision and the publication result. If approval and applicable checks pass, the lead can open the authorized draft PR and the link appears in the thread. A later commit needs a review of its own. **End call** releases the microphone.

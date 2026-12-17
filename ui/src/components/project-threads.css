@@ -59,3 +59,9 @@
 .project-folder-form div { display:flex; gap:.65rem; }
 .project-folder-form button,.project-folder-action { color:hsl(var(--primary)); text-decoration:underline; text-underline-offset:2px; }
 .project-folder-form [role=alert] { color:hsl(var(--destructive)); }
+.project-browser { grid-template-rows:auto auto minmax(0,1fr) auto; }
+.project-list-context { border-top:1px solid hsl(var(--border)); padding:.6rem .3rem 0; }
+.project-discussions-heading { display:flex; align-items:center; justify-content:space-between; margin-top:.7rem; }
+.project-discussions-heading a { display:flex; align-items:center; gap:.15rem; padding:.25rem .35rem; border-radius:.3rem; color:hsl(var(--primary)); font-size:.76rem; }
+.project-discussions-heading a:hover { background:hsl(var(--muted)); }
+.project-task-scope select { margin:.15rem .3rem; background:transparent; font-size:.75rem; color:hsl(var(--muted-foreground)); }

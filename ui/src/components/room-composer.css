@@ -124,3 +124,9 @@
 .room-review-attachment summary,.room-context-details summary { cursor:pointer; }
 .room-review-attachment summary svg { display:inline;vertical-align:middle; }
 .room-review-attachment pre,.room-context-details pre { margin:.4rem 0;max-height:11rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:hsl(var(--muted));padding:.6rem;border-radius:.4rem; }
+
+.room-voice-action { gap: 4px; padding-inline: 6px; font-size: 12px; }
+.room-voice-action svg { width: 15px; height: 15px; }
+.room-composer-disclosure { margin-block: 4px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.room-composer-disclosure summary { cursor: pointer; width: fit-content; }
+.room-composer-factory-link { display: inline-block; margin-top: 6px; font-size: 12px; text-decoration: underline; }

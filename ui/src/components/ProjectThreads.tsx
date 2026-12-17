@@ -6,7 +6,6 @@ import { AgentMark } from "./AgentMark";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { projectRows, findProjectRows, projectTasks, type TaskFilter, type ProjectRow } from "@/lib/projectBrowser";
 import "./project-threads.css";
-import { rememberActiveThread } from "@/lib/projectNavigationPrefs";
 import { rememberCheckout, workspaceLink } from "@/lib/workspace";
 
 /** Room chat and task discussions share one project switcher. */
@@ -89,7 +88,6 @@ export function ProjectThreads({ projectView, selected, onThread, canIndex, chil
   }, [needSessions,room]);
   const all = projectRows(projectView,threads,name);
   const matching = findProjectRows(all,query);
-  useEffect(() => { rememberActiveThread(room, selected); }, [room, selected]);
   const project = "#/rooms/" + encodeURIComponent(room);
   async function indexSessions() {
     setIndexing(true);
@@ -112,7 +110,7 @@ export function ProjectThreads({ projectView, selected, onThread, canIndex, chil
   }
 
   const chats = matching.filter(row => row.kind === "chat");
-  const tasks = projectTasks(matching,filter);
+  const tasks = projectTasks(matching,(projectView.tasks?.length || 0)>1 ? filter : "All");
   const sessions = matching.filter(row => row.kind === "thread");
 
   function conversation(row: ProjectRow) {
@@ -127,33 +125,22 @@ export function ProjectThreads({ projectView, selected, onThread, canIndex, chil
   }
 
   const list = <>
-    <div className="project-list-context">
-      <span title={room}><FolderGit2 size={13}/>{room.startsWith("path:") || room.startsWith("root:") ? "Local project" : room}</span>
-      {canIndex && <details><summary><FolderOpen size={13}/>Project folder</summary>
-        {editingFolder ? <form className="project-folder-form" onSubmit={e=>{e.preventDefault();void saveFolder();}}>
-          <label>Local Git checkout<input autoFocus value={folderDraft} disabled={folderBusy} onChange={e=>setFolderDraft(e.target.value)} /></label>
-          <div>{/Mac/i.test(navigator.platform) && <button type="button" disabled={folderBusy} onClick={browseFolder}>Browse…</button>}
-            <button type="submit" disabled={folderBusy || !folderDraft.trim()}>Connect</button>
-            <button type="button" disabled={folderBusy} onClick={()=>setEditingFolder(false)}>Cancel</button></div>
-          {folderError && <p role="alert">{folderError}</p>}
-        </form> : <><p>{folder === undefined ? "Finding folder…" : folder || "Choose the Git checkout your agents will share."}</p>
-          <button className="project-folder-action" onClick={()=>{setFolderDraft(folder || "");setFolderError("");setEditingFolder(true);}}>{folder ? "Change folder" : "Connect folder"}</button></>}
-      </details>}
-    </div>
     <label className="project-browser-search"><Search size={15}/><input type="search" aria-label="Find conversations"
-      placeholder="Find a conversation…" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      placeholder="Search conversations" value={query} onChange={e=>setQuery(e.target.value)}/></label>
     <nav aria-label="Project conversation list" className="project-browser-results">
+      {chats.map(conversation)}
       <section className="project-task-list">
-        <div role="group" aria-label="Filter project tasks" className="project-task-filters">
-          {(["All","Active","Needs input"] as const).map(value=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{value}</button>)}
+        <div className="project-discussions-heading"><h3>Tasks</h3>
+          {canIndex && <a href={project+"?compose=factory"} aria-label="New task" title="New task" onClick={()=>{setOpen(false); if(window.location.hash===project+"?compose=factory")document.querySelector<HTMLTextAreaElement>(".room-composer textarea")?.focus();}}><Plus size={15}/>New</a>}
         </div>
-        {canIndex && <a className="project-add-task" href={project+"?compose=factory"} onClick={()=>{setOpen(false); if(window.location.hash===project+"?compose=factory")document.querySelector<HTMLTextAreaElement>(".room-composer textarea")?.focus();}}><Plus size={15}/>Give Claude a task</a>}
-        <h3>Tasks <span>· {tasks.length}</span></h3>
+        {(projectView.tasks?.length || 0)>1 && <label className="project-task-scope">
+          <select aria-label="Filter project tasks" value={filter} onChange={e=>setFilter(e.target.value as TaskFilter)}>
+            <option value="All">All tasks</option><option value="Active">Active tasks</option><option value="Needs input">Needs input</option>
+          </select></label>}
         {tasks.map(conversation)}
         {!searchActive && !tasks.length && <p>{filter==="All" ? "No tasks in this project yet." : filter==="Needs input" ? "No tasks need your input." : "No active tasks."}</p>}
       </section>
-      {chats.length>0 && <section><h3>Discussion</h3>{chats.map(conversation)}</section>}
-      {searchActive && !chats.length && !matching.some(row=>row.kind==="task") && !sessions.length && !notice && <p>No matching conversations.</p>}
+      {searchActive && !chats.length && !tasks.length && !sessions.length && !notice && <p>No matching conversations.</p>}
       {(!searchActive || sessions.length > 0 || notice) && <section className="project-recorded">
         {searchActive ? <h3>Recorded sessions</h3> :
           <button className="project-browser-disclosure" aria-expanded={showSessions} onClick={()=>setShowSessions(!showSessions)}>
@@ -167,18 +154,31 @@ export function ProjectThreads({ projectView, selected, onThread, canIndex, chil
         </>}
       </section>}
     </nav>
+    {canIndex && <div className="project-list-context">
+      <details><summary><FolderOpen size={13}/>Project folder</summary>
+        <span title={room}><FolderGit2 size={13}/>{room.startsWith("path:") || room.startsWith("root:") ? "Local project" : room}</span>
+        {editingFolder ? <form className="project-folder-form" onSubmit={e=>{e.preventDefault();void saveFolder();}}>
+          <label>Local Git checkout<input autoFocus value={folderDraft} disabled={folderBusy} onChange={e=>setFolderDraft(e.target.value)} /></label>
+          <div>{/Mac/i.test(navigator.platform) && <button type="button" disabled={folderBusy} onClick={browseFolder}>Browse…</button>}
+            <button type="submit" disabled={folderBusy || !folderDraft.trim()}>Connect</button>
+            <button type="button" disabled={folderBusy} onClick={()=>setEditingFolder(false)}>Cancel</button></div>
+          {folderError && <p role="alert">{folderError}</p>}
+        </form> : <><p>{folder === undefined ? "Finding folder…" : folder || "Choose the Git checkout your agents will share."}</p>
+          <button className="project-folder-action" onClick={()=>{setFolderDraft(folder || "");setFolderError("");setEditingFolder(true);}}>{folder ? "Change folder" : "Connect folder"}</button></>}
+      </details>
+    </div>}
   </>;
   return <>
     {!wide && <Dialog open={open} onOpenChange={next=>{setOpen(next); if (next) setQuery("");}}>
-      <DialogTrigger asChild><button className="project-mobile-switch"><MessagesSquare size={16}/> Project tasks <ChevronDown size={14}/></button></DialogTrigger>
-      <DialogContent className="project-browser"><header><DialogTitle>Project tasks</DialogTitle>
+      <DialogTrigger asChild><button className="project-mobile-switch"><MessagesSquare size={16}/> Conversations <ChevronDown size={14}/></button></DialogTrigger>
+      <DialogContent className="project-browser"><header><DialogTitle>Conversations</DialogTitle>
         <DialogDescription>{projectView.label}</DialogDescription></header>{list}</DialogContent>
     </Dialog>}
     <div className="project-browser-shell">
       {wide && (expanded ? <aside className="project-browser-rail" aria-label="Project conversations">
-        <header><strong>Project tasks</strong><button onClick={toggleRail} aria-label="Hide project tasks" title="Hide project tasks"><PanelLeftClose size={16}/></button></header>
+        <header><strong>Conversations</strong><button onClick={toggleRail} aria-label="Hide conversations" title="Hide conversations"><PanelLeftClose size={16}/></button></header>
         {list}
-      </aside> : <button className="project-rail-trigger" aria-label="Show project tasks" title="Show project tasks" onClick={toggleRail}><PanelLeftOpen size={18}/></button>)}
+      </aside> : <button className="project-rail-trigger" aria-label="Show conversations" title="Show conversations" onClick={toggleRail}><PanelLeftOpen size={18}/></button>)}
       {children}
     </div>
   </>;

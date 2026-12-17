@@ -1,3 +1,4 @@
+import {pocketVoiceFor,type PocketVoice,type VoiceRole} from "./pocketVoices";
 import {factoryRuns,factoryVoiceTurn,getTaskMessages,startFactoryRun,type FactoryBrief,type FactoryRunSummary} from "../api";
 import {SpeechOutput,type VoiceOutput} from "./speechOutput";
 import {listen,type FactorySpeechService} from "./factoryCallAudio";
@@ -42,7 +43,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
   window.addEventListener("hashchange",leave);window.addEventListener("pagehide",endFactoryCall);document.addEventListener("visibilitychange",hide);
   window.dispatchEvent(new CustomEvent("ct-voice-busy",{detail:true}));
   update({...idle,active:true,room:setup.room});
-  const sayLine=async(text:string,voice?:"alba"|"marius")=>{signal.throwIfAborted();update({status:text,mic:false});await playback.speak(text,signal,voice);};
+  const sayLine=async(text:string,voice?:PocketVoice)=>{signal.throwIfAborted();update({status:text,mic:false});await playback.speak(text,signal,voice);};
   const hear=async()=>{
     for(let attempt=0;attempt<3;attempt++){
       signal.throwIfAborted();update({status:"Opening microphone…",mic:false});
@@ -112,12 +113,12 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       signal.throwIfAborted();
       return rows.filter(m=>m.room===setup.room && !m.human && m.author===author && !m.device && m.to==="human" && m.id>last).sort((a,b)=>a.id-b.id);
     }
-    async function play(author:string,display:string,voice:"alba"|"marius"){
+    async function play(author:string,display:string,role:VoiceRole){
       const rows=await replies(author);
       for(const m of rows){
         last=m.id;
         const content=m.text.replace(/^\[tk_[a-f\d]+\]\s*/i,"");
-        await sayLine(display+". "+content,voice);
+        await sayLine(display+". "+content,pocketVoiceFor(setup.room,author,role,display));
       }
       return rows.length>0;
     }
@@ -126,8 +127,8 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
     for(;;){
       run=await snapshot();
       if(run.record?.lead && !greetingRead){
-        greetingRead=await play(run.record.lead,setup.lead,"alba");
-        if(!greetingRead && run.voice_greeting){await sayLine(setup.lead+". "+run.voice_greeting,"alba");greetingRead=true;}
+        greetingRead=await play(run.record.lead,setup.lead,"lead");
+        if(!greetingRead && run.voice_greeting){await sayLine(setup.lead+". "+run.voice_greeting,pocketVoiceFor(setup.room,run.record.lead,"lead",setup.lead));greetingRead=true;}
       }
       if(workerConsultationOpen(run))break;
       if(["returning","returned","expired"].includes(run.voice_phase || ""))throw new Error("The worker consultation has closed.");
@@ -167,7 +168,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       signal.throwIfAborted();if(receipt.id!==id)throw new Error("The turn receipt did not match this run.");
       update({draft:"",status:"Waiting for "+(returning?setup.lead:setup.worker)+"…"});
       for(;;){
-        if(await play(returning?lead:worker,returning?setup.lead:setup.worker,returning?"alba":"marius"))break;
+        if(await play(returning?lead:worker,returning?setup.lead:setup.worker,returning?"lead":"worker"))break;
         const pending=await snapshot();
         if(!returning && !workerConsultationOpen(pending))throw new Error("The worker consultation has closed.");
         await sleep(signal);

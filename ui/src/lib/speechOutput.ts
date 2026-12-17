@@ -1,3 +1,4 @@
+import type {PocketVoice} from "./pocketVoices";
 import {synthesizePocketSpeech} from "../api";
 import {voiceGain} from "./voiceLevel";
 import {speechSegments} from "./speechSegments";
@@ -37,7 +38,7 @@ export class SpeechOutput {
     this.closed=true;
     if(this.context && this.context.state!=="closed")void this.context.close().catch(()=>{});
   }
-  async speak(text:string,signal:AbortSignal,voice?:"alba"|"marius"){
+  async speak(text:string,signal:AbortSignal,voice?:PocketVoice){
     signal.throwIfAborted();
     if(this.engine==="system")return systemSpeech(text,signal);
     const lifetime=new AbortController();

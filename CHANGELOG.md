@@ -9,6 +9,8 @@ a tagged release.
 
 ### Software factory
 
+- **Simpler Projects and composer.** Projects open into chat with one list of task conversations. The composer has separate **Discuss** and **Dictate** controls. Choose and preview individual Pocket TTS voices in **Settings → Voices**.
+
 - **Hands-free factory calls.** Confirm the readback by voice, switch from the lead to the named worker, and return to the lead to continue toward review and a draft PR. The associated task thread shows the commit, review and publication evidence.
 - **Local voice output.** Use Pocket TTS for agent replies on macOS. Preview the voice from the composer and choose microphone transcription separately. The factory call controls its own playback to avoid reading the same reply twice.
 

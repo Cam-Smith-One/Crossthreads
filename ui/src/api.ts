@@ -1,3 +1,4 @@
+import type {PocketVoice} from "./lib/pocketVoices";
 // Thin client for the daemon's HTTP/JSON bridge (POST /api/rpc).
 
 export type Mode = "lexical" | "semantic" | "hybrid";
@@ -1322,7 +1323,7 @@ export function startFactoryRun(request: FactoryBrief) {
 
 export const openProjectBrowser = (room:string,task?:string,voice?:string,factory_mic=false) => rpc<{ok:boolean}>({op:"open_project_browser",room,task,voice,factory_mic});
 export const pocketTtsStatus = (signal?:AbortSignal) => rpc<{available:boolean}>({op:"pocket_tts_status"},signal);
-export const synthesizePocketSpeech = (text:string,signal?:AbortSignal,voice?:"alba"|"marius") => rpc<{wav:string}>({op:"pocket_tts_synthesize",text,voice},signal);
+export const synthesizePocketSpeech = (text:string,signal?:AbortSignal,voice?:PocketVoice) => rpc<{wav:string}>({op:"pocket_tts_synthesize",text,voice},signal);
 export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
 export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
 
