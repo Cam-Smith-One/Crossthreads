@@ -165,6 +165,30 @@ def evidence(s, create=False):
     return rpc("task_changes",room=s["room"],id=s["task"],project=s["project"],create=create,open=False)
 
 
+def deliver_lead_greeting(path, state):
+    if not state.get("voice_greeting_required") or state.get("voice_lead_greeted"):
+        return
+    require(state.get("voice_greeting"), "The original lead did not provide a spoken acknowledgement.")
+    text = f"[{state['task']}] {state['voice_greeting']}"
+    # A process exit after room_send may leave the message durable before its
+    # local receipt. Walk this exact task's pages looking for the original post.
+    before = None
+    while True:
+        page = rpc("task_messages",room=state["room"],task_id=state["task"],before=before,limit=100)["messages"]
+        if any(m.get("room")==state["room"] and not m.get("human") and not m.get("device")
+               and m.get("author")==state["lead"] and m.get("to")=="human" and m.get("text")==text
+               for m in page):
+            break
+        if len(page) < 100:
+            bridge(state,"room_send",room=state["room"],me=state["lead"],to="human",wait=False,text=text)
+            break
+        oldest = min(m["id"] for m in page)
+        require(before is None or oldest < before, "The task conversation could not be paged safely.")
+        before = oldest
+    state["voice_lead_greeted"] = True
+    save(path,state)
+
+
 def verify_task_checkout(state, actual):
     registered = actual.get("worktree")
     require(registered and actual.get("room") == state["room"]
@@ -222,7 +246,7 @@ def run(opts, path):
     else:
         s={"run":opts.run_id,"project":str(project),"room":current_room,"mcp":str(Path(mcp).resolve()),
            "lead":roles[0],"worker":roles[1],"reviewer":roles[2],"fingerprint":fingerprint,
-           "start":initial_head,"publish":opts.publish_draft,"voice_enabled":voice_enabled,"session":str(uuid.uuid4())}
+           "start":initial_head,"publish":opts.publish_draft,"voice_enabled":voice_enabled,"voice_greeting_required":voice_enabled,"session":str(uuid.uuid4())}
         save(path,s)
     if s.get("finished"):
         print(json.dumps({"phase":"completed", "room":s["room"],"task":s["task"],"head":s["head"],"url":s.get("url")}),flush=True)
@@ -237,9 +261,18 @@ def run(opts, path):
             s.update(task=matches[0]["id"],title=matches[0]["title"]);save(path,s)
         else:
             s["session"]=str(uuid.uuid4());save(path,s)
-            client(path,"plan",f"You are the project lead. Use crossthreads_handoff exactly once to delegate the user's brief to the assigned worker. Summarize it in a short question and preserve the concrete requirements in context. No changes or publishing by you now. User brief:\n{brief}",project)
+            plan_prompt = ("You are the project lead. Use crossthreads_handoff exactly once to delegate the "
+                           "user's brief to the assigned worker. Summarize it in a short question and preserve "
+                           "the concrete requirements in context. No changes or publishing by you now.")
+            if s.get("voice_greeting_required"):
+                plan_prompt += (" You are speaking directly to the human on their call. In the greeting field, "
+                                "acknowledge their actual request in one or two short sentences and explain what "
+                                f"you are handing to {opts.worker}. Use ordinary spoken language. The human can "
+                                "ask to speak to the worker when implementation is ready.")
+            client(path,"plan",plan_prompt + "\nUser brief:\n" + brief,project)
             s=load(path)
     require(s.get("task"),"Claude did not create a task in the project room.")
+    deliver_lead_greeting(path, s)
     if not s.get("tree"):
         require(git(project,"rev-parse","HEAD")==s["start"],"The selected checkout moved before task creation.")
         e=evidence(s,True)

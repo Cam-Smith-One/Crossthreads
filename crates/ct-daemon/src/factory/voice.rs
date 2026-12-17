@@ -1,5 +1,5 @@
 //! Local desktop turns for an opted-in factory worker consultation.
-use super::{run_root, summarize, FactoryRequest, FactorySummary, LAUNCH};
+use super::{factory_agents, run_root, summarize, FactoryRequest, FactorySummary, LAUNCH};
 use crate::{Daemon, Response};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,9 @@ impl Daemon {
         let run = run_root()?.join(&turn.id);
         let request: FactoryRequest = serde_json::from_slice(&fs::read(run.join("request.json"))?)?;
         ensure!(request.room == turn.room, "Run belongs to another project.");
+        // A long-running database write must finish before we sample the
+        // consultation's current phase and expiry, not after admission.
+        let store = self.write_lock();
         let summary = summarize(&run, &request);
         let state_dir = run.join("state");
         let inbox = state_dir.join("voice-inbox.jsonl");
@@ -106,6 +109,11 @@ impl Daemon {
         let now = chrono::Utc::now().timestamp();
         let new = turn.accept(&summary, &entries, now)?;
         let record = summary.record.context("Worker session is unavailable.")?;
+        let [(lead, _), (worker, _), _] = factory_agents(&request, &turn.id);
+        ensure!(
+            record.lead == lead && record.worker == worker,
+            "The original factory agents are unavailable."
+        );
         let to = match turn.action {
             Action::Ask => record.worker,
             Action::Return => record.lead,
@@ -116,7 +124,7 @@ impl Daemon {
             &turn.text
         };
         let receipt = format!("factory-voice:{}:{}", turn.id, turn.request_id);
-        let message = self.write_lock().crew_transaction(|store| {
+        let message = store.crew_transaction(|store| {
             ensure!(
                 store.task(&turn.task)?.is_some_and(|t| t.room == turn.room),
                 "Task is unavailable in this project."
@@ -143,10 +151,17 @@ impl Daemon {
                     out.write_all(b"\n")?;
                 }
                 out.as_file().sync_all()?;
+                ensure!(
+                    summary
+                        .voice_until
+                        .is_some_and(|deadline| chrono::Utc::now().timestamp() < deadline),
+                    "The worker consultation has closed."
+                );
                 out.persist(&inbox)?;
             }
             Ok(Some(id))
         })?;
+        drop(store);
         if let Some(id) = message {
             self.rooms.notify();
             self.relay(id);
@@ -183,6 +198,7 @@ mod tests {
         let summary = FactorySummary {
             voice_handoff: true,
             voice_phase: Some("worker".into()),
+            voice_greeting: None,
             voice_until: Some(120),
             id: turn.id.clone(),
             task: Some(turn.task.clone()),

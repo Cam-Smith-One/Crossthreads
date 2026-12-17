@@ -120,6 +120,8 @@ function Receipt({ run }: { run: Run }) {
         <AgentMark tech={m.tool}/><strong>{display(alias, m.name)}</strong><span className="text-muted-foreground">{agent?.listening ? "listening now" : joined ? "joined" : run.opened.includes(m.alias) ? "terminal opened · waiting to join" : "waiting to open"}</span>
       </div>;
     })}
+    {room && run.members.some(m => run.opened.includes(m.alias) && !room.agents.some(a => a.name === address(m,run.id))) &&
+      <p className="text-xs text-muted-foreground">Check the newly opened agent terminal for folder trust, sign-in or tool access. This list updates when the agent joins the project.</p>}
     {tasks.map(t => <div key={t.id} className="border-t pt-2 text-sm"><span className="font-medium">{display(t.owner)}</span> · {t.status} · {friendlyAgentText(t.title, display)}
       {t.result && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{friendlyAgentText(t.result, display)}</p>}</div>)}
     {reply && <p className="whitespace-pre-wrap border-t pt-2 text-sm"><strong>{display(lead)}</strong> · {friendlyAgentText(reply.text, display)}</p>}
@@ -127,8 +129,8 @@ function Receipt({ run }: { run: Run }) {
   </div>;
 }
 
-export function ProjectCrew({ room, newProject = false }: { room?: string; newProject?: boolean } = {}) {
-  const storage = room ? STORAGE + ":" + room : STORAGE;
+export function ProjectCrew({ room, newProject = false, voiceStandby=false }: { room?: string; newProject?: boolean; voiceStandby?:boolean } = {}) {
+  const storage = (room ? STORAGE + ":" + room : STORAGE) + (voiceStandby ? ":voice" : "");
   const [run, setRun] = useState<Run | null>(() => restore(storage));
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"project" | "agents">("project");
@@ -186,7 +188,7 @@ export function ProjectCrew({ room, newProject = false }: { room?: string; newPr
       setProject(path);
       if (path !== teamProject) {
         const team = savedTeam(path);
-        setMembers(team?.members ?? (room ? [defaultMember("claude-code", [])] : [defaultMember("claude-code", []), defaultMember("codex", [])]));
+        setMembers(team?.members ?? (room && !voiceStandby ? [defaultMember("claude-code", [])] : [defaultMember("claude-code", []), defaultMember("codex", [])]));
         setLead(team?.lead ?? "claude");
         setTeamProject(path);
       }
@@ -209,7 +211,7 @@ export function ProjectCrew({ room, newProject = false }: { room?: string; newPr
     const leader = roster.find(m => m.alias === lead)!;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, "0")).join("");
     setBusy("Checking your agents…");
-    const results = await Promise.allSettled(roster.map(m => crewSession(project.trim(), m, leader, roster, goal.trim(), id, false, room)));
+    const results = await Promise.allSettled(roster.map(m => crewSession(project.trim(), m, leader, roster, voiceStandby ? "" : goal.trim(), id, false, room, voiceStandby)));
     const rows = results.map((r,i) => ({name:roster[i].name, error:r.status === "rejected" ? String(r.reason).replace(/^Error:\s*/, "") : undefined}));
     setChecks({key:checkKey,rows});
     const receipts = results.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
@@ -218,7 +220,7 @@ export function ProjectCrew({ room, newProject = false }: { room?: string; newPr
     if (room && first.room !== room) throw new Error("Choose a local checkout of this project. The selected folder belongs to a different project.");
     if (!first.room || receipts.some((r, i) => r.room !== first.room || r.project !== first.project || r.agent !== address(roster[i], id)))
       throw new Error("The agents resolved different projects or addresses. Check the folder and try again.");
-    return { id, project:first.project, room:first.room, lead, members:roster, goal:goal.trim(), opened:[] as string[] };
+    return { id, project:first.project, room:first.room, lead, members:roster, goal:voiceStandby ? "" : goal.trim(), opened:[] as string[] };
   }
   async function checkAgents() {
     if (lock.current) return;
@@ -243,7 +245,7 @@ export function ProjectCrew({ room, newProject = false }: { room?: string; newPr
       for (const member of [...next.members.filter(m => m.alias !== leader.alias), leader]) {
         if (next.opened.includes(member.alias)) continue;
         setBusy("Opening " + member.name + "…");
-        const result = await crewSession(next.project, member, leader, next.members, next.goal, next.id, true, next.room);
+        const result = await crewSession(next.project, member, leader, next.members, next.goal, next.id, true, next.room, voiceStandby);
         if (result.room !== next.room || result.agent !== address(member, next.id)) throw new Error("The launch returned a different project or participant. Check the agent terminal.");
         next = { ...next, opened: [...next.opened, member.alias] };
         save(next);
@@ -262,9 +264,9 @@ export function ProjectCrew({ room, newProject = false }: { room?: string; newPr
     }
     setOpen(v);
   }}>
-    <DialogTrigger asChild>{newProject ? <Button size="icon-sm" variant="ghost" aria-label="Connect another project" title="Connect another project"><Plus/></Button> : <Button className={room ? undefined : "desk-primary"} variant={room ? "outline" : "default"} size={room ? "sm" : "default"}><Users />{run ? "My project crew" : room ? "Connect agents" : "Connect a project"}</Button>}</DialogTrigger>
+    <DialogTrigger asChild>{newProject ? <Button size="icon-sm" variant="ghost" aria-label="Connect another project" title="Connect another project"><Plus/></Button> : <Button className={room ? undefined : "desk-primary"} variant={room ? "outline" : "default"} size={room ? "sm" : "default"}><Users />{voiceStandby ? (run ? "Manage voice crew" : "Connect a voice crew") : run ? "My project crew" : room ? "Connect agents" : "Connect a project"}</Button>}</DialogTrigger>
     <DialogContent className="max-h-[88dvh] max-w-xl overflow-y-auto">
-      <DialogHeader><DialogTitle>{run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
+      <DialogHeader><DialogTitle>{voiceStandby ? "Connect project voice crew" : run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
         <DialogDescription>{run ? "Follow the conversation here. Sign-in and tool approval prompts appear in each agent’s terminal."
           : step === "project" ? "Choose a local Git checkout or clone a repository. Your agents will work from its root folder." : "Give each agent a name you’ll remember when you talk to it."}</DialogDescription>
       </DialogHeader>
@@ -302,17 +304,17 @@ export function ProjectCrew({ room, newProject = false }: { room?: string; newPr
         </fieldset>
         {members.length > 1 && <label className="desk-field">Who should lead?<NativeSelect value={lead} disabled={disabled} onChange={e => setLead(e.target.value)}>{members.map(m => <option key={m.alias} value={m.alias}>{m.name || LABEL[m.tool]}</option>)}</NativeSelect></label>}
         <p className="text-xs text-muted-foreground">Agents share the selected folder and keep their own connectors and permissions.{members.some(m => m.tool === "gemini-cli") && " Gemini adds its room connection to .gemini/settings.json."}{members.some(m => m.tool === "grok-build") && " Grok adds its room connection to .grok/config.toml."}</p>
-        <label className="desk-field">First assignment<Textarea rows={2} value={goal} disabled={disabled} onChange={e => setGoal(e.target.value)} /></label>
+        {voiceStandby ? <p className="text-sm">These agents open in their own terminals and listen for messages in this project.</p> : <label className="desk-field">First assignment<Textarea rows={2} value={goal} disabled={disabled} onChange={e => setGoal(e.target.value)} /></label>}
         <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium">Agent readiness</span>
-            <Button variant="outline" size="sm" disabled={disabled || !goal.trim() || members.some(m => !m.name.trim())} onClick={checkAgents}>Check agents</Button></div>
+            <Button variant="outline" size="sm" disabled={disabled || (!voiceStandby && !goal.trim()) || members.some(m => !m.name.trim())} onClick={checkAgents}>Check agents</Button></div>
           {checks?.key === checkKey ? <ul aria-live="polite" className="space-y-1 text-xs">{checks.rows.map(r=><li key={r.name} className={r.error ? "text-destructive" : ""}><strong>{r.name}</strong> · {r.error || "CLI ready to open"}</li>)}</ul> :
             <p className="text-xs text-muted-foreground">Check the project folder and selected CLIs without opening a terminal. You can confirm your account after launch.</p>}
         </div>
       </>}
       {!busy && error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
-      {!ready && (run || step === "agents") && <Button disabled={disabled || (!run && (!goal.trim() || members.some(m => !m.name.trim())))} onClick={start}>
-        {busy || (run ? "Continue opening agents" : "Start project")}<ArrowRight /></Button>}
+      {!ready && (run || step === "agents") && <Button disabled={disabled || (!run && ((!voiceStandby && !goal.trim()) || members.some(m => !m.name.trim())))} onClick={start}>
+        {busy || (run ? "Continue opening agents" : voiceStandby ? "Start voice crew" : "Start project")}<ArrowRight /></Button>}
       {run && !busy && <button className="justify-self-start text-xs text-muted-foreground underline" onClick={() => {
         setProject(run.project); setMembers(savedTeam(run.project)?.members ?? run.members); setLead(run.lead); setStep("project"); save(null); setError("");
       }}>{room ? "Connect more agents" : "Connect another project"}</button>}

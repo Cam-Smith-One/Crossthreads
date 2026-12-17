@@ -125,6 +125,7 @@ pub struct FactorySummary {
     #[serde(default)]
     voice_handoff: bool,
     voice_phase: Option<String>,
+    voice_greeting: Option<String>,
     voice_until: Option<i64>,
     id: String,
     task: Option<String>,
@@ -204,6 +205,9 @@ fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
         } else {
             "stopped"
         }
+    } else if request.voice_handoff && state["head"].is_string() {
+        // A worker can only take a new turn while its owning runner is live.
+        "stopped"
     } else {
         // Older runners recorded a terminal milestone only in their private log.
         let blocked = fs::read_to_string(dir.join("runner.log"))
@@ -220,9 +224,23 @@ fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
             "running"
         }
     };
+    let voice_phase = state["voice_phase"].as_str().map(|phase| {
+        if matches!(phase, "worker" | "waiting_worker")
+            && (status != "running" || dir.join("voice-interrupted").is_file())
+        {
+            "expired".to_owned()
+        } else {
+            phase.to_owned()
+        }
+    });
     FactorySummary {
         voice_handoff: request.voice_handoff,
-        voice_phase: state["voice_phase"].as_str().map(str::to_owned),
+        voice_phase,
+        voice_greeting: if request.voice_handoff && state["voice_lead_greeted"] == true {
+            state["voice_greeting"].as_str().map(str::to_owned)
+        } else {
+            None
+        },
         voice_until: state["voice_until"]
             .as_i64()
             .or_else(|| state["voice_until"].as_f64().map(|n| n as i64)),
@@ -424,6 +442,15 @@ impl Daemon {
         });
         ensure!(mcp.is_file(), "Install ct-mcp alongside the daemon.");
         if resume {
+            // A resumed run with a committed result returns directly to its
+            // original lead. Its previous Codex exec cannot take more turns.
+            if request.voice_handoff
+                && summarize(&run, &request)
+                    .record
+                    .is_some_and(|r| r.head.is_some())
+            {
+                local_auth::write_private(&run.join("voice-interrupted"), b"")?;
+            }
             install_runner(&run)?;
         } else {
             let staging = tempfile::Builder::new()
@@ -573,5 +600,28 @@ mod tests {
         assert_eq!(run.status, "stopped");
         fs::write(&state, "{\"task\":\"tk_abc\",\"finished\":true}").unwrap();
         assert_eq!(summarize(dir.path(), &request).status, "finished");
+
+        let mut voice_request = request;
+        voice_request.voice_handoff = true;
+        fs::write(
+            &state,
+            r#"{"head":"abc","voice_phase":"worker","voice_greeting":"Ready"}"#,
+        )
+        .unwrap();
+        let interrupted = summarize(dir.path(), &voice_request);
+        assert_eq!(interrupted.status, "stopped");
+        assert_eq!(interrupted.voice_phase.as_deref(), Some("expired"));
+        assert!(interrupted.voice_greeting.is_none());
+        fs::write(
+            &state,
+            r#"{"voice_phase":"worker","voice_greeting":"Ready","voice_lead_greeted":true}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("voice-interrupted"), b"").unwrap();
+        fs::write(dir.path().join("runner.log"), "").unwrap();
+        let resumed = summarize(dir.path(), &voice_request);
+        assert_eq!(resumed.status, "running");
+        assert_eq!(resumed.voice_phase.as_deref(), Some("expired"));
+        assert_eq!(resumed.voice_greeting.as_deref(), Some("Ready"));
     }
 }

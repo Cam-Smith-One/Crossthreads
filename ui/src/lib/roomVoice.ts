@@ -39,3 +39,14 @@ export function returnVoiceTarget(text:string,route:string[]) {
   if(/^(?:please )?(?:go back|switch back|go back to the previous agent)$/.test(phrase))return route[route.length-2] || route[0] || "";
   return null;
 }
+
+/** Only an explicit voice choice may keep an offline participant selected. */
+export function chooseVoiceTarget(people:{name:string;listening:boolean}[],explicit:string,recipient:string,recent?:string){
+  const find=(name:string|undefined)=>people.find(p=>p.name.toLowerCase()===name?.toLowerCase());
+  if(explicit)return find(explicit)?.name || explicit;
+  for(const name of [recipient,recent]){
+    const agent=find(name);
+    if(agent && agent.listening)return agent.name;
+  }
+  return people.find(agent=>agent.listening)?.name || "";
+}

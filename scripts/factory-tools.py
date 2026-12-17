@@ -39,7 +39,7 @@ def bridge(s, tool, **args):
         raise FactoryError("The local Crossthreads MCP bridge exited.")
     res = json.loads(proc.stdout)["result"]
     text = res["content"][0]["text"]
-    if res.get("isError") or text.startswith("Error:"):
+    if res.get("isError") or text.startswith(("Error:", "Refused:")):
         raise FactoryError("The local bridge declined " + tool + ".")
     return text
 
@@ -108,6 +108,11 @@ LEAD_PHASES = ("plan", "collect", "publish", "handback")
 
 
 def phase_tools(phase, voice_enabled):
+    if phase == "plan" and voice_enabled:
+        return [tool_schema("crossthreads_handoff",
+                            "Delegate the brief to the worker. Include your own natural greeting for the human "
+                            "confirming the specific request and who will implement it.",
+                            ("question","context","greeting"))]
     return TOOLS.get(phase, []) + (VOICE_TOOLS.get(phase, []) if voice_enabled else [])
 
 
@@ -227,6 +232,14 @@ def call_tool(path, phase, name, args):
         question = args["question"].strip()
         if not 1 <= len(question) <= 200 or len(args["context"]) > 8000:
             raise FactoryError("Use a title of 1–200 characters and context up to 8000.")
+        if s.get("voice_greeting_required"):
+            greeting = args.get("greeting")
+            if not isinstance(greeting,str) or not 1 <= len(greeting.strip().encode()) <= 1200:
+                raise FactoryError("Write the human a brief spoken greeting acknowledging this request (up to 1200 bytes).")
+            # Persist the lead's own words before dispatch. An interrupted handoff
+            # can then recover its task ID and deliver exactly the same greeting.
+            s["voice_greeting"] = greeting.strip()
+            save(path,s)
         text = bridge(s, "handoff", room=room, me=s["lead"], to=s["worker"], question=question, context=args["context"])
         match = re.search(r"\btk_[a-f0-9]+\b", text)
         if not match:

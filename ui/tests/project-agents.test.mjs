@@ -26,7 +26,7 @@ test("explicit voice routing resolves a unique live name without changing its ad
   const ada = {name:"codex-01234567",label:"Ada",listening:true};
   assert.deepEqual(voiceHandoff("Switch to Ada.", [ada]), {agent:ada});
   assert.deepEqual(voiceHandoff("talk to ada", [ada]), {agent:ada});
-  assert.ok(voiceHandoff("talk to ada", [{...ada,listening:false}]).error.includes("away"));
+  assert.ok(voiceHandoff("talk to ada", [{...ada,listening:false}]).error.includes("not listening"));
   assert.ok(voiceHandoff("talk to Ada", [ada,{...ada,name:"other"}]).error.includes("More than one"));
   assert.equal(voiceHandoff("Can you review this?", [ada]), null);
 });

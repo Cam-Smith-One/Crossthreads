@@ -39,3 +39,13 @@ test("factory composer entry preserves task and live call destinations", () => {
   assert.deepEqual(parseRoomLink(project+"compose=factory-mic&task=tk_one"), {room:"team/repo",voice:"",task:"tk_one"});
   assert.deepEqual(parseRoomLink(project+"compose=factory&voice=Claude"), {room:"team/repo",voice:"Claude"});
 });
+
+test("an away task owner does not displace a callable crew member unless explicitly requested by voice",async()=>{
+  const {chooseVoiceTarget}=await import("../src/lib/roomVoice.ts");
+  const roster=[{name:"offline",listening:false},{name:"Ada",listening:true},{name:"Mira",listening:true}];
+  assert.equal(chooseVoiceTarget(roster,"","offline","mira"),"Mira");
+  assert.equal(chooseVoiceTarget(roster,"","offline"),"Ada");
+  assert.equal(chooseVoiceTarget(roster,"offline","Ada"),"offline");
+  assert.equal(chooseVoiceTarget(roster.slice(0,1),"","offline"),"");
+  assert.equal(chooseVoiceTarget([],"","offline"),"");
+});

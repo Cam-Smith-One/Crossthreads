@@ -1159,10 +1159,10 @@ export interface ProjectMember {
   name: string;
 }
 
-export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean, expectedRoom?: string) {
+export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean, expectedRoom?: string, voiceStandby = false) {
   return rpc<CrewLaunch>({
     op: "crew_session", project, expected_room:expectedRoom, tool: member.tool, lead: lead.tool, roster,
-    alias: member.alias, lead_alias: lead.alias, goal, run_id: runId, launch,
+    alias: member.alias, lead_alias: lead.alias, goal, run_id: runId, launch, voice_standby: voiceStandby,
   });
 }
 
@@ -1331,6 +1331,7 @@ export interface FactoryRecord {
 export interface FactoryRunSummary {
   voice_handoff?:boolean;
   voice_phase?:string|null;
+  voice_greeting?:string|null;
   voice_until?:number|null;
   record?:FactoryRecord|null;
   id:string;

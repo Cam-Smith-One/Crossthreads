@@ -67,3 +67,25 @@ test("silent permission prompts time out and a late microphone grant stops immed
     if(originalContext===undefined)delete globalThis.AudioContext;else globalThis.AudioContext=originalContext;
   }
 });
+
+test("hands-free capture ends after a sentence and skips quiet turns", () => {
+  let Recorder;
+  const sent=[];
+  class Processor {port={postMessage(value){sent.push(value);}}}
+  runInNewContext(readFileSync(new URL("../public/local-speech-capture.js",import.meta.url),"utf8"),{
+    AudioWorkletProcessor:Processor, sampleRate:16000,registerProcessor(_,ctor){Recorder=ctor;},
+  });
+  const listen=()=>new Recorder({processorOptions:{endOnSilence:true}});
+  const feed=(recorder,seconds,level)=>{
+    const frame=new Float32Array(128).fill(level);
+    for(let i=0;i<Math.ceil(seconds*16000/frame.length);i++) recorder.process([[frame]]);
+  };
+  const talk=listen();
+  feed(talk,.5,.001);feed(talk,.4,.03);feed(talk,.65,.001);
+  assert.equal(sent.length,0);
+  feed(talk,.3,.04);feed(talk,1.35,.001);
+  assert.equal(sent.length,1);
+  assert(sent[0].length<3.2*16000);
+  const idle=listen();feed(idle,1,.001);feed(idle,.025,.07);feed(idle,12,.001);
+  assert.equal(sent[1],"no-speech");
+});

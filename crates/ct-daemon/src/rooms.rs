@@ -83,7 +83,7 @@ checkout is separate, so claims don't cover it: agree in messages who edits what
 pub struct RoomHub {
     generation: Mutex<u64>,
     changed: Condvar,
-    listening: Mutex<HashSet<(String, String)>>,
+    listening: Mutex<BTreeMap<(String, String), usize>>,
 }
 
 impl RoomHub {
@@ -108,7 +108,7 @@ impl RoomHub {
         self.listening
             .lock()
             .expect("room hub poisoned")
-            .contains(&(room.to_string(), name.to_string()))
+            .contains_key(&(room.to_string(), name.to_string()))
     }
 }
 
@@ -285,11 +285,13 @@ impl Daemon {
         }
         let key = (room.to_string(), me.to_string());
         let device = self.local_device();
-        self.rooms
+        *self
+            .rooms
             .listening
             .lock()
             .expect("room hub poisoned")
-            .insert(key.clone());
+            .entry(key.clone())
+            .or_default() += 1;
         self.rooms.notify(); // the board shows who is listening
 
         let result = (|| -> Result<Vec<RoomMessage>> {
@@ -312,11 +314,15 @@ impl Daemon {
             }
         })();
 
-        self.rooms
-            .listening
-            .lock()
-            .expect("room hub poisoned")
-            .remove(&key);
+        {
+            let mut waiting = self.rooms.listening.lock().expect("room hub poisoned");
+            if let Some(count) = waiting.get_mut(&key) {
+                *count -= 1;
+                if *count == 0 {
+                    waiting.remove(&key);
+                }
+            }
+        }
         self.rooms.notify();
 
         let rows = result?;

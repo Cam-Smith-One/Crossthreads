@@ -1383,6 +1383,48 @@ fn rooms_daemon(cap: i64) -> Client {
 }
 
 #[test]
+fn concurrent_waits_keep_an_alias_listening_until_its_last_wait_exits() {
+    use serde_json::json;
+    let client = rooms_daemon(0);
+    let long = Client::new(client_addr(&client));
+    let waiter = thread::spawn(move || {
+        room(
+            &long,
+            json!({
+                "op":"room_wait","room":"standby","me":"bob","timeout":10
+            }),
+        )
+    });
+    let listening = || match client.call(&Request::Rooms).unwrap() {
+        Response::Rooms { rooms } => rooms
+            .iter()
+            .filter(|r| r.room == "standby")
+            .flat_map(|r| &r.agents)
+            .any(|a| a.name == "bob" && a.listening),
+        _ => panic!("expected a room roster"),
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !listening() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "first listener never registered"
+        );
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    room(
+        &client,
+        json!({"op":"room_wait","room":"standby","me":"bob","timeout":0}),
+    );
+    assert!(listening(), "short wait cleared the other active listener");
+    room(
+        &client,
+        json!({"op":"room_send","room":"standby","me":"alice","text":"hello","to":"bob","wait":false}),
+    );
+    assert!(waiter.join().unwrap().contains("hello"));
+    assert!(!listening(), "finished wait left stale presence");
+}
+
+#[test]
 fn rooms_ping_pong_dms_and_isolation() {
     let client = rooms_daemon(0);
     use serde_json::json;

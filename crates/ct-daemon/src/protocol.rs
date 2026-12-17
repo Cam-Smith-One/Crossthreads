@@ -31,12 +31,15 @@ pub struct CrewMember {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CrewSessionRequest {
+    #[serde(default)]
+    pub voice_standby: bool,
     pub expected_room: Option<String>,
     pub project: String,
     pub tool: String,
     pub lead: String,
     pub partner: Option<String>,
     pub run_id: String,
+    #[serde(default)]
     pub goal: String,
     pub launch: bool,
     pub roster: Option<Vec<CrewMember>>,

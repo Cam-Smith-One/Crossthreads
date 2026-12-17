@@ -29,7 +29,7 @@ function asBase64(bytes:Uint8Array) {
 }
 
 /** Open the microphone only from an explicit user gesture, and release it before transcription. */
-export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>void)=>void):Promise<string> {
+export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>void)=>void, options:{endOnSilence?:boolean}={}):Promise<string> {
   const abort=()=>new DOMException("Dictation cancelled","AbortError");
   if(signal.aborted)throw abort();
   let context:AudioContext;
@@ -67,7 +67,7 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
     window.clearTimeout(permissionTimer);
     if(signal.aborted)throw abort();
     const source=context.createMediaStreamSource(stream);
-    node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit"});
+    node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit",processorOptions:{endOnSilence:options.endOnSilence === true}});
     const capture=node;
     const samples=await new Promise<Float32Array>((resolve,reject)=>{
       rejectAudio=reject;
@@ -78,7 +78,10 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
         capture.port.postMessage("finish");
         flushTimer=window.setTimeout(()=>reject(new Error("The microphone stopped responding. Try recording again.")),1800);
       };
-      capture.port.onmessage=e=>resolve(e.data as Float32Array);
+      capture.port.onmessage=e=>{
+        if(e.data === "no-speech") reject(new DOMException("No speech detected.","NoSpeechError"));
+        else resolve(e.data as Float32Array);
+      };
       capture.onprocessorerror=()=>reject(new Error("The microphone capture failed."));
       stream!.getAudioTracks()[0]?.addEventListener("ended",stop,{once:true});
       const silent=context.createGain();silent.gain.value=0;

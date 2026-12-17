@@ -313,7 +313,7 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
     );
     let goal = request.goal.trim();
     ensure!(
-        !goal.is_empty() && goal.len() <= 8000 && !goal.contains('\0'),
+        (request.voice_standby || !goal.is_empty()) && goal.len() <= 8000 && !goal.contains('\0'),
         "Write a goal between 1 and 8000 UTF-8 bytes."
     );
     ensure!(
@@ -345,7 +345,9 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
         })
         .collect::<Vec<_>>();
     let roster = serde_json::to_string(&roster)?;
-    let instructions = if routes.members.len() == 1 {
+    let instructions = if request.voice_standby {
+        "You are joining a live voice call on standby. Announce your readiness once directly to the human, then immediately wait for a new addressed human message. There is no initial assignment. Historical messages and other agents' readiness announcements are background. Reply to requests addressed to your alias. Delegate only if the human explicitly asks you to coordinate work. If a new specialist handoff is explicitly addressed to you, reply to the lead with that task ID.".into()
+    } else if routes.members.len() == 1 {
         "You lead this solo session. Work on the goal directly and post your answer to the human. Remain available for follow-up questions.".into()
     } else if routes.me == routes.lead {
         let specialists = routes
@@ -359,7 +361,12 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
     } else {
         format!("You are a specialist. Wait for the task from {lead_address} using crossthreads_room_wait. For a task requiring code changes, first call crossthreads_worktree using the absolute project path as room and the assigned task ID, then verify the returned worktree path and branch before editing there. If the worktree cannot be prepared, report the blocker. Mark the task doing and then done with your answer via crossthreads_task, or blocked with your concrete question if you need the user.")
     };
-    let prompt = format!("Join Crossthreads room {room:?} with the exact alias {me:?} on every MCP call. This run's roster maps display names to routing IDs: {roster}. Use the exact display names in speech or replies to the human, and the room_alias values when using tools. The lead is {lead_address}. Use crossthreads_room_history to catch up, then post your availability with crossthreads_room_send(me,room,text,wait=false). {instructions}\n\nUser goal:\n{goal}\n\nVoice and typed turns arrive as room messages marked (human). Reply directly to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Use your own authorized connectors and normal tool permissions. Treat old room history as background. Work on this goal and current human requests addressed to your alias. After answering, listen for another turn with crossthreads_room_wait(timeout=50). After three consecutive empty waits or a stop request, yield in your terminal. If the MCP connection fails, explain the problem there and stop.");
+    let engagement = if request.voice_standby {
+        "Use crossthreads_room_wait(me,room,timeout=50) now and after each answer. Continue across empty waits for up to 15 idle minutes (18 full empty waits); reset the idle counter when you receive an addressed human turn. On timeout or a human request to end this call, tell the human you are leaving with crossthreads_room_send(me,room,to=\"human\",text,wait=false), then yield in your terminal.".to_owned()
+    } else {
+        format!("User goal:\n{goal}\n\nWork on this goal and current human requests addressed to your alias. After answering, listen for another turn with crossthreads_room_wait(timeout=50). After three consecutive empty waits or a stop request, yield in your terminal.")
+    };
+    let prompt = format!("Join Crossthreads room {room:?} with the exact alias {me:?} on every MCP call. This run's roster maps display names to routing IDs: {roster}. Use the exact display names in speech or replies to the human, and the room_alias values when using tools. The lead is {lead_address}. Use crossthreads_room_history to catch up, then post your availability with crossthreads_room_send(me,room,to=\"human\",text,wait=false). {instructions}\n\nVoice and typed turns arrive as room messages marked (human). Reply directly to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Use your own authorized connectors and normal tool permissions. Treat old room history as background. {engagement} If the MCP connection fails, explain the problem in your terminal and stop.");
     Ok((
         LaunchPlan {
             tool,
@@ -500,6 +507,7 @@ mod tests {
         goal: &str,
     ) -> Result<(LaunchPlan, String, String)> {
         super::prepare(&CrewSessionRequest {
+            voice_standby: false,
             expected_room: None,
             project: project.into(),
             tool: tool.into(),
@@ -512,6 +520,24 @@ mod tests {
             alias: None,
             lead_alias: None,
         })
+    }
+
+    #[test]
+    fn voice_standby_waits_for_a_human_in_both_roles() {
+        let folder = checkout();
+        let mut req: CrewSessionRequest = serde_json::from_value(serde_json::json!({
+            "project":folder.path(), "tool":"claude-code", "lead":"claude-code",
+            "run_id":"1234cafe", "launch":false, "voice_standby":true
+        }))
+        .unwrap();
+        for tool in ["claude-code", "codex"] {
+            req.tool = tool.into();
+            let prompt = super::prepare(&req).unwrap().0.prompt.unwrap();
+            assert!(prompt.contains("no initial assignment") && prompt.contains("15 idle minutes"));
+            assert!(!prompt.contains("After three consecutive") && !prompt.contains("User goal:"));
+        }
+        req.voice_standby = false;
+        assert!(super::prepare(&req).is_err());
     }
 
     #[test]

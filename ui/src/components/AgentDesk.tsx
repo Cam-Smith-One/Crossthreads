@@ -121,7 +121,7 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
     <header className="desk-heading">
       <div className="desk-label"><AudioLines size={16} /> Crossthreads</div>
       <div className="desk-presence" data-live={Boolean(first)}>
-        <Radio size={14} /><span>{rooms === null ? "Checking projects…" : first ? `${live.length} live ${live.length === 1 ? "project" : "projects"}` : "No agents listening"}</span>
+        <Radio size={14} /><span>{rooms === null ? "Checking projects…" : first ? `${live.length} live ${live.length === 1 ? "project" : "projects"}` : "No terminals listening"}</span>
         {first && <a href={roomUrl} title={first.label}><span>{first.label}</span><ArrowRight size={12} /></a>}
       </div>
     </header>

@@ -72,6 +72,48 @@ class FactoryVoiceTest(unittest.TestCase):
             with self.assertRaises(Error):
                 call(self.path,phase,name,{})
 
+    def test_required_greeting_is_written_by_lead_before_delegation(self):
+        state = dict(self.state,voice_greeting_required=True)
+        del state["task"]
+        TOOLS["save"](self.path,state)
+        seen = []
+        def handoff(s,tool,**args):
+            self.assertEqual(tool,"handoff")
+            seen.append(json.loads(self.path.read_text())["voice_greeting"])
+            return "Assigned tk_12ab"
+        hand = {"question":"Check the readme", "context":"Update the install example."}
+        voice_plan = TOOLS["inventory"]("plan",True)[0]["inputSchema"]
+        self.assertIn("greeting",voice_plan["required"])
+        self.assertNotIn("greeting",TOOLS["inventory"]("plan")[0]["inputSchema"]["properties"])
+        with patch.dict(call.__globals__,{"bridge":handoff}):
+            with self.assertRaises(Error): call(self.path,"plan","crossthreads_handoff",hand)
+            greeting = "I’ll have Codex check the install example."
+            call(self.path,"plan","crossthreads_handoff",{**hand,"greeting":greeting})
+        self.assertEqual(seen,[greeting])
+        self.assertEqual(json.loads(self.path.read_text())["task"],"tk_12ab")
+
+    def test_greeting_delivery_recovers_uncertain_post_and_ignores_other_authors(self):
+        state = dict(self.state,voice_greeting_required=True,voice_greeting="I’ll check the invoice.")
+        TOOLS["save"](self.path,state)
+        post = dict(room=state["room"],author=state["lead"],to="human",text="[tk_a] I’ll check the invoice.")
+        history = [dict(post,author="other-lead")]
+        sent = []
+        def lost_receipt(s,tool,**args):
+            self.assertEqual(tool,"room_send")
+            self.assertEqual((args["room"],args["me"],args["to"],args["text"]),
+                             (post["room"],post["author"],post["to"],post["text"]))
+            sent.append(args)
+            history.append(post)
+            raise OSError("connection lost after delivery")
+        deliver = RUN["deliver_lead_greeting"]
+        with patch.dict(deliver.__globals__, {"rpc":lambda *a,**kw: {"messages":history},"bridge":lost_receipt}):
+            with self.assertRaises(OSError): deliver(self.path,state)
+            self.assertFalse(json.loads(self.path.read_text()).get("voice_lead_greeted"))
+            deliver(self.path,state)
+            deliver(self.path,state)
+        self.assertEqual(len(sent),1)
+        self.assertTrue(json.loads(self.path.read_text())["voice_lead_greeted"])
+
     def test_recorded_session_ids_come_from_native_client_output(self):
         record = RUN["record_voice_session"]
         record(self.path,io.BytesIO(b'{"type":"thread.started","thread_id":"original-codex"}\n'),"worker")

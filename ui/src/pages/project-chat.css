@@ -139,3 +139,5 @@
 }
 
 .project-message-text:has(>details[open]) > .project-message-preview {display:none;}
+
+.project-call-entry { display:block; padding:.5rem; margin-bottom:.35rem; color:hsl(var(--primary)); text-decoration:underline; text-underline-offset:3px; font-weight:550; }

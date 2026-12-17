@@ -238,7 +238,12 @@ export function RoomsPage({
       </div>
       <div className="project-utilities">
         {canManageCrew && current && <ProjectCrew key={current.room} room={current.room}/>}
-        {canPost && <details className="project-call-settings"><summary aria-label="Call settings"><AudioLines size={15}/><span>Calls</span></summary><div>{incoming}</div></details>}
+        {canPost && <details className="project-call-settings"><summary aria-label="Project calls"><AudioLines size={15}/><span>Calls</span></summary><div>
+          {canManageCrew && current && isRepositoryProject(current.room) && <a className="project-call-entry"
+            href={"#/rooms/"+encodeURIComponent(current.room)+"?compose=factory-mic"}
+            onClick={e=>e.currentTarget.closest("details")?.removeAttribute("open")}>Hands-free factory call</a>}
+          {incoming}
+        </div></details>}
 
       </div>
     </header>

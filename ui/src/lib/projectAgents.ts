@@ -92,6 +92,6 @@ export function voiceHandoff(text: string, agents: {name: string; label: string;
   const matches = agents.filter(a => normalize(a.label) === requested || normalize(a.name) === requested);
   if (matches.length === 1 && matches[0].listening) return { agent: matches[0] };
   if (matches.length > 1) return { error: "More than one agent has that name. Choose one in the list." };
-  if (matches.length) return { error: matches[0].label + " is away. Choose an available agent." };
+  if (matches.length) return { error: matches[0].label + " is not listening right now. Choose an available agent." };
   return { error: "I couldn’t find that agent in this room. Choose a name from the list." };
 }

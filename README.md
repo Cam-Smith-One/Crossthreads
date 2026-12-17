@@ -82,7 +82,9 @@ From a source checkout on macOS, open [Open Project Desk.command](scripts/Open%2
 
 For an existing room, open **Home → Brief a lead**, choose a room and its listening lead, and describe the outcome you want. For example, ask Claude to coordinate Codex and Grok on a release review. Each specialist can receive a separate question and return its result to Claude. When you start from a fresh project, choose **My agent’s chat** to copy the brief into a connected agent.
 
-Open **Rooms** to address a specialist directly or return to your previous recipient. Browser speech support varies by device. Turn on **Agent calls** in Rooms to receive an in-app ring when a crew task is blocked or an agent needs launch approval. Opening the room lets you review the decision.
+In **Projects**, select **Give Claude a task → Start hands-free call**. Speak your brief, listen to the proposed PR destination, and say **“confirm factory run”** to start. When the implementing worker is ready, say **“switch to Codex”** or use its chosen name. Pause after each question to hear the answer. Say **“back to Claude”** to return the conversation to the original lead. The task thread shows the independent review, checks and draft PR. **End call** releases the microphone.
+
+Open **Projects** to address a specialist directly or return to your previous recipient. Browser speech support varies by device. Turn on **Agent calls** in Rooms to receive an in-app ring when a crew task is blocked or an agent needs launch approval. Opening the room lets you review the decision.
 
 To try the experience with a scripted sample crew on your machine, run these from the repository root:
 
