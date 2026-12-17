@@ -17,7 +17,7 @@
 
 <br/>
 
-<img src=".github/assets/screenshot-dark.png" alt="The Crossthreads board: threads grouped by repository, across Claude Code and Codex" width="760" />
+<img src=".github/assets/screenshot-factory-composer.png" alt="The Projects workspace with a handoff timeline and a factory composer for Claude, Codex and Béa" width="760" />
 
 </div>
 
@@ -43,6 +43,8 @@ Everything runs on your machines. There's no account, no telemetry and no hosted
 > **What's running right now, what needs me, and where did I leave the rate limiter?** One board, also on your phone.
 
 ## Review a change across agents
+
+On **Home**, open **Software factory update** next to **Setup guide** below the Agent desk buttons.
 
 Expand a project in the sidebar to open its task workspaces. In a project room, **New workspace** creates an unassigned task. Open **Review handoff**, create a working copy, select an agent and send the assignment. Parallel tasks each receive their own branch and checkout.
 
@@ -84,7 +86,7 @@ For an existing room, open **Home → Brief a lead**, choose a room and its list
 
 In **Projects**, select **Give Claude a task → Start hands-free call**. Speak your brief, listen to the proposed PR destination, and say **“confirm factory run”** to start. When the implementing worker is ready, say **“switch to Codex”** or use its chosen name. Pause after each question to hear the answer. Say **“back to Claude”** to return the conversation to the original lead. The task thread shows the independent review, checks and draft PR. **End call** releases the microphone.
 
-For local speech output on macOS, open [Start local voice.command](scripts/Start%20local%20voice.command). On the first launch it downloads Kyutai’s standalone Pocket TTS binary and English speech model. Keep the voice server window open. In the composer, choose **Pocket TTS** under **Voice output** and select **Preview voice** to hear it before turning on the microphone. Speech generation runs on this computer. The **Speech service** setting controls transcription of your own voice.
+For local speech output on macOS, open [Start local voice.command](scripts/Start%20local%20voice.command). On the first launch it downloads Kyutai’s standalone Pocket TTS binary and English speech model. Keep the voice server window open. In the composer, choose **Pocket TTS** under **Voice output** and select **Preview voice** to hear it before turning on the microphone. Speech generation runs on this computer. The **Speech service** setting controls transcription of your own voice. See the [hands-free factory walkthrough](docs/FACTORY_CALL.md) for microphone setup, spoken handoffs and the evidence to look for before publishing.
 
 Open **Projects** to address a specialist directly or return to your previous recipient. Browser speech support varies by device. Turn on **Agent calls** in Rooms to receive an in-app ring when a crew task is blocked or an agent needs launch approval. Opening the room lets you review the decision.
 
@@ -251,6 +253,15 @@ On top of the same index: **Ask** a question and get a cited answer from your ow
 `Crossthreads.app` (built with Tauri) is the web app in a native window, with the daemon, CLI and MCP server inside. The same app ships for Windows as a per-user installer (`Crossthreads-<version>-windows-x64-setup.exe`). It starts the daemon itself (replacing an older one), stays in your menu bar with a glance popover (usage against your baseline, next to the current insight), and in **Settings → Get started** connects Claude Code and Codex and adds the terminal commands at a click. See [`src-tauri/`](src-tauri/README.md).
 
 ## 📸 Screenshots
+
+**Project workspace and factory composer** with a sample crew. The [walkthrough](docs/FACTORY_CALL.md) shows where to follow the handoff and review.
+
+<img src=".github/assets/screenshot-factory-composer.png" alt="Project conversation and factory composer on desktop" width="69%" />
+<img src=".github/assets/screenshot-factory-mobile.png" alt="Project conversation and factory composer on mobile" width="23%" />
+
+<img src=".github/assets/screenshot-agent-desk-dark.png" alt="Agent Desk in dark mode" width="68%" />
+
+### Thread board and setup
 
 <div align="center">
 <img src=".github/assets/screenshot-dark.png" alt="The board in dark mode" width="48%" />

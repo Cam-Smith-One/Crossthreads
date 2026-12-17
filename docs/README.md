@@ -3,6 +3,9 @@
 End-to-end docs for the project, from product intent down to how the code runs.
 
 ## Start here
+
+- [Hands-free factory walkthrough](FACTORY_CALL.md) — set up Pocket TTS and
+  follow a voice task from brief through review and draft PR.
 - [DEVELOPMENT.md](DEVELOPMENT.md) — build, test, run the daemon/UI/MCP, the
   `onnx` feature, and the crate layout.
 - [MULTI_DEVICE_SETUP.md](MULTI_DEVICE_SETUP.md) — connect several of your

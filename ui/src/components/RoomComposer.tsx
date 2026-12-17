@@ -312,7 +312,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     if (readAloud || inCall) return output.stop;
   }, [readAloud,inCall,output.stop]);
   React.useEffect(() => {
-    if ((!readAloud && !inCall) || loading || recording) return;
+    if (call.active || (!readAloud && !inCall) || loading || recording) return;
     for (const message of messages) {
       if (message.room !== room.room || message.id <= cursor.current) continue;
       cursor.current = message.id;
@@ -321,7 +321,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         output.speak(label(message.device ? message.author + "@" + message.device : message.author) + ". " + spokenAgentText(message.text,label));
       }
     }
-  }, [output.speak,speechActors,inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
+  }, [call.active,output.speak,speechActors,inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
 
   function speechFailure(reason:string) {
     reviewedVoice.current=null;
@@ -591,7 +591,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
           <p className="text-sm font-semibold">{inCall && <AgentMark agent={target}/>} {inCall ? "Speaking with " + label(target) : "Call your project crew"}</p>
           <p className="text-xs text-muted-foreground">{inCall
             ? recording ? "Microphone on" : busyTarget ? "Waiting for the agent to listen again" : "Ready for your turn"
-            : voiceSupported ? (available.length ? available.length+" ready to call" : "No project crew members are listening.") : "Voice input is unavailable in this browser. Type a message below."}</p>
+            : voiceSupported ? (available.length ? available.length+" ready to call" : "No project crew members are listening.") : (probingSpeech || output.status==="checking") ? "Checking speech availability…" : !canDictate ? "Voice input is unavailable in this browser. Type a message below." : "Choose an available voice output to start the call."}</p>
         </div>
         {voiceSupported && (available.length > 0 || voiceTarget) && <NativeSelect aria-label={inCall ? "Hand conversation to agent" : "Choose voice agent"}
           value={voiceTarget} disabled={recording || sending} className="h-8 w-auto max-w-full"
@@ -659,7 +659,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       <button type="button" onClick={dismissFactoryCall} className="underline">Dismiss</button></div>}
     {factoryMode && canUseModels && <div className="room-composer-panel flex flex-wrap items-center gap-2">
       <Button type="button" variant="outline" disabled={!voiceSupported || !factory.selected || factory.finding || !!factory.issue || recording || sending || call.active}
-        onClick={()=>{if(!factory.selected)return;output.stop();setVoiceOptions(false);
+        onClick={()=>{if(!factory.selected)return;output.stop();setReadAloud(false);setVoiceOptions(false);
           void startFactoryCall({room:room.room,project:factory.selected.path,expected_base:factory.selected.base,expected_head:factory.selected.head,
             lead:factory.setup.lead.trim(),worker:factory.setup.worker.trim(),reviewer:factory.setup.reviewer.trim()},engine,draft,onFactoryTaskReady,output.engine);}}>
         <Headphones/>Start hands-free call</Button>

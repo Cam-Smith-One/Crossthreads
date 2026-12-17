@@ -9,6 +9,9 @@ a tagged release.
 
 ### Software factory
 
+- **Hands-free factory calls.** Confirm the readback by voice, switch from the lead to the named worker, and return to the lead to continue toward review and a draft PR. The associated task thread shows the commit, review and publication evidence.
+- **Local voice output.** Use Pocket TTS for agent replies on macOS. Preview the voice from the composer and choose microphone transcription separately. The factory call controls its own playback to avoid reading the same reply twice.
+
 - **Run from the composer.** In Projects choose **Factory run**, dictate or type a brief, choose the published checkout and confirm draft publication. Claude Code delegates to Codex in a task worktree. A separate Claude Code reviewer checks the commit. After approval, the original lead collects the result and invokes the project checks and draft publication tool. The project conversation records the task, decision, checks and GitHub link. This workflow uses signed-in Claude Code, Codex and GitHub CLIs and Python 3 on the desktop. Documentation changes receive scoped checks. Other changes require supported project checks in a local sandbox.
 - **Work across project conversations.** Keep task tabs open, resume the last conversation from the project sidebar, and view task changes beside chat. The composer adapts the open-source [BB prompt box](https://github.com/get-bb/bb/tree/feac1ee3f2bd688486932c96b30e91faefe5bd5f/plugins/composer) for project messaging and factory work.
 

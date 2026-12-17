@@ -10,7 +10,7 @@ export function useSpeechOutput(desktop:boolean,visible:boolean,onError:(message
   const [status,setStatus]=useState<"checking"|"ready"|"unavailable">(desktop?"checking":"unavailable");
   const [check,setCheck]=useState(0);
   useEffect(()=>{
-    if(!desktop){setStatus("unavailable");return;}
+    if(!desktop || typeof AudioContext==="undefined"){setStatus("unavailable");return;}
     const controller=new AbortController();
     const timer=setTimeout(()=>{controller.abort();setStatus("unavailable");},8000);
     pocketTtsStatus(controller.signal).then(r=>{if(!controller.signal.aborted)setStatus(r.available ? "ready":"unavailable");})
