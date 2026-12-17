@@ -3,24 +3,6 @@ import {captureLocalSpeech} from "./localSpeech";
 
 export type FactorySpeechService="local"|"browser";
 
-export function say(text:string,signal:AbortSignal):Promise<void>{
-  return new Promise((resolve,reject)=>{
-    if(signal.aborted){reject(signal.reason);return;}
-    const line=new SpeechSynthesisUtterance(text);
-    function finish(error?:Error){
-      window.clearTimeout(timer);signal.removeEventListener("abort",abort);
-      line.onend=null;line.onerror=null;
-      if(error)reject(error);else resolve();
-    }
-    function abort(){finish(signal.reason);window.speechSynthesis.cancel();}
-    const timer=window.setTimeout(()=>{finish(new Error("Spoken playback stopped responding."));window.speechSynthesis.cancel();},Math.min(180000,15000+text.length*140));
-    line.onend=()=>finish();
-    line.onerror=()=>finish(new Error("Spoken playback is unavailable. Check your browser’s audio settings."));
-    signal.addEventListener("abort",abort,{once:true});
-    try{window.speechSynthesis.speak(line);}catch(e){finish(e as Error);}
-  });
-}
-
 interface Recognition {
   lang:string;
   continuous:boolean;

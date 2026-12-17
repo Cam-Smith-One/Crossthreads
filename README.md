@@ -84,6 +84,8 @@ For an existing room, open **Home → Brief a lead**, choose a room and its list
 
 In **Projects**, select **Give Claude a task → Start hands-free call**. Speak your brief, listen to the proposed PR destination, and say **“confirm factory run”** to start. When the implementing worker is ready, say **“switch to Codex”** or use its chosen name. Pause after each question to hear the answer. Say **“back to Claude”** to return the conversation to the original lead. The task thread shows the independent review, checks and draft PR. **End call** releases the microphone.
 
+For local speech output on macOS, open [Start local voice.command](scripts/Start%20local%20voice.command). On the first launch it downloads Kyutai’s standalone Pocket TTS binary and English speech model. Keep the voice server window open. In the composer, choose **Pocket TTS** under **Voice output** and select **Preview voice** to hear it before turning on the microphone. Speech generation runs on this computer. The **Speech service** setting controls transcription of your own voice.
+
 Open **Projects** to address a specialist directly or return to your previous recipient. Browser speech support varies by device. Turn on **Agent calls** in Rooms to receive an in-app ring when a crew task is blocked or an agent needs launch approval. Opening the room lets you review the decision.
 
 To try the experience with a scripted sample crew on your machine, run these from the repository root:

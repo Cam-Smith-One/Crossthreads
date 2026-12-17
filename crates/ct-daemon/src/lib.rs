@@ -32,6 +32,7 @@ mod local_speech;
 pub mod optimize;
 pub mod pairing;
 pub mod phone;
+mod pocket_tts;
 mod project_browser;
 pub mod protocol;
 pub mod relay;
@@ -619,6 +620,10 @@ impl Daemon {
             } => self
                 .open_project_browser(&room, task.as_deref(), voice.as_deref(), factory_mic)
                 .unwrap_or_else(err),
+            Request::PocketTtsStatus => pocket_tts::status(),
+            Request::PocketTtsSynthesize { text, voice } => {
+                pocket_tts::synthesize(&text, voice.as_deref()).unwrap_or_else(err)
+            }
             Request::LocalSpeechStatus => local_speech::status(),
             Request::TranscribeLocalSpeech { wav } => {
                 local_speech::transcribe(&wav).unwrap_or_else(err)

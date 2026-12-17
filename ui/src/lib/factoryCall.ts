@@ -1,5 +1,6 @@
 import {factoryRuns,factoryVoiceTurn,getTaskMessages,startFactoryRun,type FactoryBrief,type FactoryRunSummary} from "../api";
-import {listen,say,type FactorySpeechService} from "./factoryCallAudio";
+import {SpeechOutput,type VoiceOutput} from "./speechOutput";
+import {listen,type FactorySpeechService} from "./factoryCallAudio";
 import {workerConsultationOpen} from "./factoryConversation";
 import {taskRoomLink} from "./reviewConversation";
 
@@ -29,9 +30,10 @@ function sleep(signal:AbortSignal){
 }
 export function callCommand(words:string){return words.normalize("NFKC").trim().toLocaleLowerCase().replace(/[.!?,]+$/,"").trim();}
 const closing=new Set(["end call","end the call","hang up","cancel call"]);
-export async function startFactoryCall(setup:Setup,service:FactorySpeechService,existingBrief:string,onReady?:(task:string)=>Promise<boolean>){
+export async function startFactoryCall(setup:Setup,service:FactorySpeechService,existingBrief:string,onReady?: (task:string)=>Promise<boolean>,output:VoiceOutput="system"){
   if(controller)return;
   const current=new AbortController(),signal=current.signal;
+  const playback=new SpeechOutput(output);
   controller=current;
   const ownGeneration=++generation;
   let allowedHash=location.hash;
@@ -40,7 +42,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
   window.addEventListener("hashchange",leave);window.addEventListener("pagehide",endFactoryCall);document.addEventListener("visibilitychange",hide);
   window.dispatchEvent(new CustomEvent("ct-voice-busy",{detail:true}));
   update({...idle,active:true,room:setup.room});
-  const sayLine=async(text:string)=>{signal.throwIfAborted();update({status:text,mic:false});await say(text,signal);};
+  const sayLine=async(text:string,voice?:"alba"|"marius")=>{signal.throwIfAborted();update({status:text,mic:false});await playback.speak(text,signal,voice);};
   const hear=async()=>{
     for(let attempt=0;attempt<3;attempt++){
       signal.throwIfAborted();update({status:"Opening microphone…",mic:false});
@@ -110,12 +112,12 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       signal.throwIfAborted();
       return rows.filter(m=>m.room===setup.room && !m.human && m.author===author && !m.device && m.to==="human" && m.id>last).sort((a,b)=>a.id-b.id);
     }
-    async function play(author:string,display:string){
+    async function play(author:string,display:string,voice:"alba"|"marius"){
       const rows=await replies(author);
       for(const m of rows){
         last=m.id;
         const content=m.text.replace(/^\[tk_[a-f\d]+\]\s*/i,"");
-        await sayLine(display+". "+content);
+        await sayLine(display+". "+content,voice);
       }
       return rows.length>0;
     }
@@ -124,8 +126,8 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
     for(;;){
       run=await snapshot();
       if(run.record?.lead && !greetingRead){
-        greetingRead=await play(run.record.lead,setup.lead);
-        if(!greetingRead && run.voice_greeting){await sayLine(setup.lead+". "+run.voice_greeting);greetingRead=true;}
+        greetingRead=await play(run.record.lead,setup.lead,"alba");
+        if(!greetingRead && run.voice_greeting){await sayLine(setup.lead+". "+run.voice_greeting,"alba");greetingRead=true;}
       }
       if(workerConsultationOpen(run))break;
       if(["returning","returned","expired"].includes(run.voice_phase || ""))throw new Error("The worker consultation has closed.");
@@ -150,7 +152,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       let turn:string;
       try{turn=await hear();}finally{watching=false;clearInterval(monitor);}
       const cmd=callCommand(turn);
-      if(!joined && workerCommands.has(cmd)){joined=true;await sayLine("You’re speaking with "+setup.worker+". What would you like to ask?");continue;}
+      if(!joined && workerCommands.has(cmd)){joined=true;await sayLine("You’re speaking with "+setup.worker+". Ask a question, or say return to lead.");continue;}
       const returning=leadCommands.has(cmd);
       if(!joined && !returning){await sayLine("Say switch to "+setup.worker+" or return to lead.");continue;}
       update({draft:turn});
@@ -165,17 +167,18 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       signal.throwIfAborted();if(receipt.id!==id)throw new Error("The turn receipt did not match this run.");
       update({draft:"",status:"Waiting for "+(returning?setup.lead:setup.worker)+"…"});
       for(;;){
-        if(await play(returning?lead:worker,returning?setup.lead:setup.worker))break;
+        if(await play(returning?lead:worker,returning?setup.lead:setup.worker,returning?"alba":"marius"))break;
         const pending=await snapshot();
         if(!returning && !workerConsultationOpen(pending))throw new Error("The worker consultation has closed.");
         await sleep(signal);
       }
       if(returning){await sayLine("The conversation is back with "+setup.lead+". Review will continue in this task.");break;}
-      await sayLine("Ask another question, or say return to lead.");
+
     }
   }catch(error){
     if(!signal.aborted)update({status:(state.launching?"Call ended before the run receipt arrived. Check project tasks. ":"Call ended. ")+String(error).replace(/^Error:\s*/,""),mic:false});
   }finally{
+    playback.close();
     window.removeEventListener("hashchange",leave);window.removeEventListener("pagehide",endFactoryCall);document.removeEventListener("visibilitychange",hide);
     if(controller===current){current.abort();controller=undefined;update({active:false,mic:false});}
     if(!controller)window.dispatchEvent(new CustomEvent("ct-voice-busy",{detail:false}));

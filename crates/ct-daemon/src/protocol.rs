@@ -511,6 +511,11 @@ pub enum Request {
         enabled: Option<bool>,
     },
     LocalSpeechStatus,
+    PocketTtsStatus,
+    PocketTtsSynthesize {
+        text: String,
+        voice: Option<String>,
+    },
     OpenProjectBrowser {
         #[serde(default)]
         factory_mic: bool,
@@ -1022,6 +1027,12 @@ pub enum Response {
     },
     LocalSpeechStatus {
         available: bool,
+    },
+    PocketTtsStatus {
+        available: bool,
+    },
+    PocketTtsAudio {
+        wav: String,
     },
     LocalSpeechTranscript {
         text: String,

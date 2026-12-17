@@ -12,6 +12,7 @@ import { captureLocalSpeech, localSpeechSeconds } from "@/lib/localSpeech";
 import { factoryVoiceTurn, type FactoryRunSummary, factoryRuns, openProjectBrowser, localSpeechStatus, transcribeLocalSpeech, createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
 import { contextText, taskRoomLink, type ConversationContext } from "@/lib/reviewConversation";
+import { useSpeechOutput } from "./useSpeechOutput";
 import { chooseVoiceTarget, handoffRoute, isVoiceReply, returnVoiceTarget } from "@/lib/roomVoice";
 import { useProjectAgentName, spokenAgentText, voiceHandoff } from "@/lib/projectAgents";
 import { ProjectCrew } from "./ProjectCrew";
@@ -159,6 +160,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   },[canUseModels,speechCheck]);
   const [voiceOptions, setVoiceOptions] = React.useState(factoryMic);
   const [notice, setNotice] = React.useState("");
+  const output=useSpeechOutput(canUseModels,voiceOptions || panel==="voice" || panel==="options" || factoryMode,setNotice);
   const follow = React.useRef<AbortController>();
   React.useEffect(() => {
     const cancel = () => follow.current?.abort();
@@ -173,7 +175,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
 
   const engine = service==="browser" && Recognizer ? "browser" : localAvailable && canUseModels ? "local" : "browser";
   const canDictate = !probingSpeech && (engine==="local" || !!Recognizer);
-  const voiceSupported = canDictate && "speechSynthesis" in window;
+  const voiceSupported = canDictate && output.canSpeak;
   const [models, setModels] = React.useState<RoomProvider[]>([]);
   const pendingTurn = React.useRef({ payload: "", id: "" });
   React.useEffect(() => {
@@ -279,6 +281,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
 
   function startCall() {
     if (!voiceSupported || !voiceListening) return;
+    output.stop();
     cursor.current = latestId;
     setReadAloud(false);
     setVoiceOptions(false);
@@ -306,8 +309,8 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     };
   }, []);
   React.useEffect(() => {
-    if (readAloud || inCall) return () => window.speechSynthesis.cancel();
-  }, [readAloud, inCall]);
+    if (readAloud || inCall) return output.stop;
+  }, [readAloud,inCall,output.stop]);
   React.useEffect(() => {
     if ((!readAloud && !inCall) || loading || recording) return;
     for (const message of messages) {
@@ -315,10 +318,10 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       cursor.current = message.id;
       const audible = speechActors.length && readAloud ? speechActors.some(alias=>isVoiceReply(message,alias,messages)) : inCall ? isVoiceReply(message, target, messages) : !message.human && (!target || message.author === target);
       if (audible) {
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(label(message.device ? message.author + "@" + message.device : message.author) + ". " + spokenAgentText(message.text, label)));
+        output.speak(label(message.device ? message.author + "@" + message.device : message.author) + ". " + spokenAgentText(message.text,label));
       }
     }
-  }, [speechActors,inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
+  }, [output.speak,speechActors,inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
 
   function speechFailure(reason:string) {
     reviewedVoice.current=null;
@@ -377,9 +380,9 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   function dictate(direct = false) {
     if (mic.current) { mic.current.stop(); return; }
     if (!canDictate) return;
-    if (engine==="local"){window.speechSynthesis?.cancel();void dictateLocally(direct);return;}
+    if (engine==="local"){output.stop();void dictateLocally(direct);return;}
     if (!Recognizer) return;
-    window.speechSynthesis?.cancel();
+    output.stop();
     const session = new Recognizer();
     mic.current = session;
     session.lang = navigator.language;
@@ -419,7 +422,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       mic.current = null;
     }
     window.clearTimeout(speechStartTimer.current);
-    window.speechSynthesis?.cancel();
+    output.stop();
     setRecording(false);
     setInCall(false);
     setPanel(null);
@@ -427,8 +430,8 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   }
   function announceVoice(message:string) {
     setNotice(message);
-    window.speechSynthesis?.cancel();
-    window.speechSynthesis?.speak(new SpeechSynthesisUtterance(message));
+    output.stop();
+    output.speak(message);
   }
   function switchVoiceAgent(next:string) {
     const agent=roster.current.find(agent=>agent.name===next);
@@ -441,7 +444,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     setVoiceChoice(inCall ? next[next.length-1] : "");
     if (!next[next.length - 1] && inCall) endCall();
     setNotice("");
-    window.speechSynthesis?.cancel();
+    output.stop();
     setRoute(next);
   }
   const mentions = mention ? people.filter(a=>[a.name,a.label].some(n=>n.toLowerCase().includes(mention.query.toLowerCase()))).slice(0,8) : [];
@@ -526,6 +529,19 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       onChange={e=>{setService(e.target.value as "local"|"browser");reviewedVoice.current=null;}}>
       <option value="local">On this Mac</option><option value="browser">Browser speech service</option>
     </NativeSelect></label>;
+  const outputControl=<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <label className="inline-flex items-center gap-1.5">Voice output
+      <NativeSelect aria-label="Voice output" className="h-7 w-auto" disabled={recording} value={output.engine}
+        onChange={e=>output.choose(e.target.value==="pocket"?"pocket":"system")}>
+        {canUseModels && <option value="pocket" disabled={output.status!=="ready"}>Pocket TTS · {output.status==="ready"?"on this computer":output.status==="checking"?"checking…":"unavailable"}</option>}
+        <option value="system" disabled={!("speechSynthesis" in window)}>System voice</option>
+      </NativeSelect></label>
+    <Button size="sm" type="button" variant="ghost" disabled={recording || !output.canSpeak} onClick={()=>{
+      if(output.previewing)output.stop();else output.speak("This is how your project replies will sound.",true);
+    }}><Volume2/>{output.previewing?"Stop preview":"Preview voice"}</Button>
+    {canUseModels && output.status==="checking" && <span role="status">Checking Pocket TTS…</span>}
+    {canUseModels && output.status==="unavailable" && <span>{/Mac/i.test(navigator.platform) && <>Run <code>scripts/Start local voice.command</code>, then </>}<button type="button" className="underline" onClick={output.refresh}>Check local voice</button></span>}
+  </div>;
   const speechNotice=engine==="local" ? "On-device dictation uses this Mac’s speech model. Record up to "+localSpeechSeconds+" seconds." : "Your browser may send audio to its speech service.";
   const phaseLabel=localPhase==="requesting" ? "Waiting for microphone permission…" : localPhase==="transcribing" ? "Transcribing on this Mac…" : localPhase==="recording" ? "Recording on this Mac · up to 40 seconds" : "Listening…";
   const callHere=call.room===room.room && (!call.task || !context || call.task===context.taskId);
@@ -550,7 +566,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       <div className="flex flex-wrap gap-1.5">
         {consultOpen && !consultation && <Button type="button" size="sm" disabled={sending || recording} onClick={()=>{setConsultId(taskRun!.id);changeRoute([taskRun!.record!.worker]);setPanel(null);setMention(null);input.current?.focus();}}>Ask {workerName}</Button>}
         {consultOpen && <Button type="button" size="sm" variant="outline" disabled={sending || recording} onClick={returnToFactoryLead}><ArrowLeft/>{consultation && draft.trim() ? "Send note and return to " : "Return to "}{leadName}</Button>}
-        {consultation && !!taskRun?.record && "speechSynthesis" in window && <Button type="button" size="sm" variant="ghost" aria-pressed={readAloud} onClick={()=>{cursor.current=latestId;setSpeechActors([taskRun.record!.worker,taskRun.record!.lead]);setReadAloud(!readAloud);}}><Volume2/>Read replies aloud</Button>}
+        {consultation && !!taskRun?.record && output.canSpeak && <Button type="button" size="sm" variant="ghost" aria-pressed={readAloud} onClick={()=>{cursor.current=latestId;setSpeechActors([taskRun.record!.worker,taskRun.record!.lead]);setReadAloud(!readAloud);}}><Volume2/>Read replies aloud</Button>}
         {consultation && <Button type="button" size="sm" variant="ghost" disabled={sending || recording} onClick={()=>{setConsultId("");setSpeechActors([]);setReadAloud(false);changeRoute([""]);}}>Project chat</Button>}
       </div>
     </section>}
@@ -609,6 +625,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
           : speechNotice+" Your transcript goes to the project conversation."}</span>
       </div>}
       {!inCall && canUseModels && <ProjectCrew room={room.room} voiceStandby/>}
+      {outputControl}
       {!inCall && previousParticipants.length>0 && <details className="mt-2 text-xs text-muted-foreground">
         <summary className="cursor-pointer">Recent participants · not listening ({previousParticipants.length})</summary>
         <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">{previousParticipants.map(a=><li key={a.name}><AgentMark agent={a.name}/> {voiceName(a)}</li>)}</ul>
@@ -630,11 +647,11 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         onClick={() => { if (reviewedVoice.current===engine) dictate(); else setVoiceOptions(true); }}>
         <Mic />Dictate a draft
       </Button>}
-      {"speechSynthesis" in window && <Button type="button" size="sm" variant={readAloud ? "secondary" : "ghost"}
+      {output.canSpeak && <Button type="button" size="sm" variant={readAloud ? "secondary" : "ghost"}
         aria-pressed={readAloud} disabled={loading} onClick={() => {
           cursor.current = latestId; setReadAloud(!readAloud);
         }}><Volume2 />Read replies aloud</Button>}
-      {serviceChoice}<p className="room-composer-keys"><kbd>Enter</kbd> send <span>·</span> <kbd>Shift + Enter</kbd> new line</p>
+      {serviceChoice}{outputControl}<p className="room-composer-keys"><kbd>Enter</kbd> send <span>·</span> <kbd>Shift + Enter</kbd> new line</p>
     </section>}
     {factoryMode && context && <p className="text-xs text-muted-foreground">Starts a new task in {room.label} with just this brief.</p>}
     {callHere && !call.active && call.status && <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
@@ -642,10 +659,11 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       <button type="button" onClick={dismissFactoryCall} className="underline">Dismiss</button></div>}
     {factoryMode && canUseModels && <div className="room-composer-panel flex flex-wrap items-center gap-2">
       <Button type="button" variant="outline" disabled={!voiceSupported || !factory.selected || factory.finding || !!factory.issue || recording || sending || call.active}
-        onClick={()=>{if(!factory.selected)return;setVoiceOptions(false);
+        onClick={()=>{if(!factory.selected)return;output.stop();setVoiceOptions(false);
           void startFactoryCall({room:room.room,project:factory.selected.path,expected_base:factory.selected.base,expected_head:factory.selected.head,
-            lead:factory.setup.lead.trim(),worker:factory.setup.worker.trim(),reviewer:factory.setup.reviewer.trim()},engine,draft,onFactoryTaskReady);}}>
+            lead:factory.setup.lead.trim(),worker:factory.setup.worker.trim(),reviewer:factory.setup.reviewer.trim()},engine,draft,onFactoryTaskReady,output.engine);}}>
         <Headphones/>Start hands-free call</Button>
+      {outputControl}
       <span className="min-w-40 flex-1 text-xs text-muted-foreground">{engine==="local" ? "Speech stays on this Mac." : "Your browser may send audio to its speech service."} The call listens between replies. You’ll confirm the brief and draft PR by voice before the run starts.</span>
     </div>}
     {factoryMode && <FactoryFields room={room} run={factory} busy={sending}/>}
