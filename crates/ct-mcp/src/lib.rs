@@ -54,7 +54,10 @@ impl Server {
     /// Convenience: build from the environment (`CROSSTHREADS_ADDR`) with
     /// autostart enabled — the configuration `ct-mcp` uses in production.
     pub fn from_env_autostart() -> Self {
-        let addr = std::env::var("CROSSTHREADS_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_string());
+        let addr = std::env::var("CROSSTHREADS_ADDR")
+            .ok()
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| DEFAULT_ADDR.to_string());
         Self::with_autostart(Client::new(addr.clone()), addr)
     }
 
@@ -430,6 +433,21 @@ impl Server {
                     }
                 },
                 {
+                    "name": "crossthreads_handoff",
+                    "description": "Give one specialist a question and a context brief. Returns a durable task ID immediately. The specialist receives the brief in their room inbox. Use handoff_result to resume with their answer.",
+                    "inputSchema": {"type":"object","properties":{
+                        "me":{"type":"string"},"room":{"type":"string"},"to":{"type":"string","description":"Specialist name or name@device"},
+                        "question":{"type":"string","maxLength":200},"context":{"type":"string","maxLength":8000,"description":"Relevant decisions, constraints and references"}
+                    },"required":["me","room","to","question"]}
+                },
+                {
+                    "name": "crossthreads_handoff_result",
+                    "description": "Wait for one specific specialist task to finish and retrieve its full result. Safe to call repeatedly with the same ID. Other tasks and room messages stay available.",
+                    "inputSchema":{"type":"object","properties":{
+                        "me":{"type":"string"},"room":{"type":"string"},"id":{"type":"string"},"timeout":{"type":"integer","minimum":0,"maximum":600,"description":"Seconds to wait, default 50. Zero checks immediately."}
+                    },"required":["me","room","id"]}
+                },
+                {
                     "name": "crossthreads_room_send",
                     "description": "Post a message to another AI agent in this project's room, \
                         then block until the reply arrives and return it. The main room tool: \
@@ -443,6 +461,7 @@ impl Server {
                             "text": { "type": "string", "description": "The message. Short: what you did, what you need, what's next." },
                             "room": { "type": "string", "description": "Your project root path (git rev-parse --show-toplevel), or a room name." },
                             "to": { "type": "string", "description": "Recipient name; omit to broadcast." },
+                            "task_id": { "type": "string", "description": "Task being answered. Pass its exact ID to associate this reply across devices." },
                             "wait": { "type": "boolean", "description": "Block for the reply (default true)." },
                             "timeout": { "type": "integer", "description": "Seconds to wait for a reply (default 50)." }
                         },
@@ -779,6 +798,8 @@ impl Server {
             "crossthreads_thread_context" => Ok(self.call_thread_context(&args)),
             "crossthreads_note" => Ok(self.call_note(&args)),
             "crossthreads_room_send"
+            | "crossthreads_handoff"
+            | "crossthreads_handoff_result"
             | "crossthreads_room_wait"
             | "crossthreads_room_history"
             | "crossthreads_claim"
@@ -1237,6 +1258,8 @@ impl Server {
     /// `send` and `wait` block by design, so the daemon gets that long to answer.
     fn call_room(&self, name: &str, args: &Value) -> Value {
         let op = match name {
+            "crossthreads_handoff" => "room_handoff",
+            "crossthreads_handoff_result" => "room_handoff_result",
             "crossthreads_room_send" => "room_send",
             "crossthreads_room_wait" => "room_wait",
             "crossthreads_room_history" => "room_history",
@@ -1253,6 +1276,26 @@ impl Server {
             Value::Object(map) => map.clone(),
             _ => serde_json::Map::new(),
         };
+        if name == "crossthreads_room_send" {
+            if let Some(value) = body.remove("task_id") {
+                let Some(task) = value.as_str().filter(|id| {
+                    id.strip_prefix("tk_").is_some_and(|v| {
+                        (1..=29).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                }) else {
+                    return tool_error("Invalid task_id");
+                };
+                if let Some(text) = body.get("text").and_then(Value::as_str) {
+                    if !text.trim().is_empty()
+                        && !text
+                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                            .any(|v| v == task)
+                    {
+                        body.insert("text".into(), json!(format!("{text}\n\n[{task}]")));
+                    }
+                }
+            }
+        }
         body.insert("op".into(), json!(op));
         let req: Request = match serde_json::from_value(Value::Object(body)) {
             Ok(req) => req,

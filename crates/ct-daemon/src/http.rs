@@ -27,12 +27,20 @@ impl Daemon {
         }
         let server = Server::http(addr).map_err(|e| anyhow::anyhow!("binding http {addr}: {e}"))?;
         let bind_host = host_of(addr).to_string();
-        for mut request in server.incoming_requests() {
-            let response = secure(self.route(&mut request, ui_dir.as_deref(), &bind_host));
-            if let Err(e) = request.respond(response) {
-                eprintln!("http respond error: {e}");
+        // A native folder picker may stay open while the user browses. Keep
+        // another worker available for room updates and other browser tabs.
+        let serve = || {
+            for mut request in server.incoming_requests() {
+                let response = secure(self.route(&mut request, ui_dir.as_deref(), &bind_host));
+                if let Err(e) = request.respond(response) {
+                    eprintln!("http respond error: {e}");
+                }
             }
-        }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(serve);
+            serve();
+        });
         Ok(())
     }
 
@@ -318,7 +326,14 @@ impl Daemon {
                         )
                     }
                     // A phone's message is signed with the phone's name.
-                    Request::RoomPost { room, text, to, .. } => Request::RoomPost {
+                    Request::RoomPost {
+                        room,
+                        text,
+                        to,
+                        task_id,
+                        ..
+                    } => Request::RoomPost {
+                        task_id,
                         room,
                         text,
                         to,
@@ -366,7 +381,7 @@ fn secure(mut resp: Response<std::io::Cursor<Vec<u8>>>) -> Response<std::io::Cur
         ("Cross-Origin-Resource-Policy", "same-origin"),
         (
             "Permissions-Policy",
-            "camera=(), microphone=(), geolocation=()",
+            "camera=(), microphone=(self), geolocation=()",
         ),
         ("Cache-Control", "no-store"),
         (
@@ -412,8 +427,7 @@ fn from_phone_page(request: &tiny_http::Request) -> bool {
     json && same_origin
 }
 
-/// This server answers one request at a time, so a call that parks (an agent
-/// waiting in a room) would freeze the whole UI. Agents use the socket
+/// Long-running agent waits would occupy HTTP workers. Agents use the socket
 /// protocol for those; over HTTP they return immediately.
 fn no_blocking(req: Request) -> Request {
     match req {
@@ -425,6 +439,12 @@ fn no_blocking(req: Request) -> Request {
             room,
             to,
             wait: false,
+            timeout: 0,
+        },
+        Request::RoomHandoffResult { me, room, id, .. } => Request::RoomHandoffResult {
+            me,
+            room,
+            id,
             timeout: 0,
         },
         Request::RoomWait { me, room, .. } => Request::RoomWait {
@@ -587,6 +607,16 @@ mod tests {
                 timeout: 0,
                 ..
             }
+        ));
+        let result = no_blocking(Request::RoomHandoffResult {
+            me: "a".into(),
+            room: "r".into(),
+            id: "tk_1".into(),
+            timeout: 50,
+        });
+        assert!(matches!(
+            result,
+            Request::RoomHandoffResult { timeout: 0, .. }
         ));
         let req = no_blocking(Request::RoomWait {
             me: "a".into(),

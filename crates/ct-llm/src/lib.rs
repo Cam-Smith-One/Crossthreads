@@ -298,3 +298,86 @@ fn run_cli(mut cmd: std::process::Command, name: &str) -> Result<String> {
     }
     Ok(text)
 }
+
+/// Disable redirects and proxies for explicit room endpoints so a local model
+/// and its credentials remain on the selected host.
+fn room_request(method: &str, url: &str, timeout: u64, key: Option<&str>) -> ureq::Request {
+    let req = ureq::AgentBuilder::new()
+        .redirects(0)
+        .try_proxy_from_env(false)
+        .timeout(std::time::Duration::from_secs(timeout))
+        .build()
+        .request(method, url);
+    match key {
+        Some(token) => req.set("Authorization", &format!("Bearer {token}")),
+        None => req,
+    }
+}
+
+fn room_json(response: ureq::Response, limit: u64) -> Result<serde_json::Value> {
+    use std::io::Read;
+    if !(200..300).contains(&response.status()) {
+        bail!("The provider redirected the request. Check the base URL.");
+    }
+    let mut data = Vec::new();
+    response
+        .into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        bail!("Provider response exceeded the size limit.");
+    }
+    serde_json::from_slice(&data).context("Invalid provider response")
+}
+
+/// A single text reply from the selected model. No tool or filesystem access.
+pub fn room_completion(
+    base: &str,
+    model: &str,
+    key: Option<&str>,
+    messages: Vec<serde_json::Value>,
+) -> Result<String> {
+    let req = room_request("POST", &format!("{base}/chat/completions"), 55, key);
+    let body = serde_json::json!({
+        "model": model,
+        "messages": messages,
+        "stream": false,
+        "max_tokens": 1024,
+    });
+    let response = req.send_json(body).map_err(|err| match err {
+        ureq::Error::Status(code, _) => anyhow::anyhow!(
+            "Provider returned HTTP {code}. Check the model, API key and account limits."
+        ),
+        ureq::Error::Transport(_) => anyhow::anyhow!(
+            "Could not reach the provider. Check the endpoint or local model server and try again."
+        ),
+    })?;
+    let json = room_json(response, 512 * 1024)?;
+    let text = json["choices"][0]["message"]["content"]
+        .as_str().map(str::trim).filter(|s| !s.is_empty())
+        .context("The provider returned no text. Check that the selected model supports chat completions.")?;
+    if text.len() > 32 * 1024 {
+        bail!("Provider reply exceeded the room message limit.");
+    }
+    Ok(text.to_owned())
+}
+
+/// Fetch a bounded, non-redirecting OpenAI-compatible model catalog.
+pub fn room_model_ids(base: &str, key: Option<&str>) -> Result<Vec<String>> {
+    let req = room_request("GET", &format!("{base}/models"), 12, key);
+    let res = req.call().map_err(|_| {
+        anyhow::anyhow!(
+            "Could not load the catalog. Check the endpoint or enter the model ID manually."
+        )
+    })?;
+    let json = room_json(res, 4 * 1024 * 1024)?;
+    let models = json["data"]
+        .as_array()
+        .context("The server did not return a model catalog.")?;
+    Ok(models
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .take(5000)
+        .map(str::to_owned)
+        .collect())
+}

@@ -1,17 +1,30 @@
-// Rooms: where your agents talk to each other, and where you step in. A list
-// of rooms beside the conversation (stacked on a phone).
+import { useConversationFeed } from "@/lib/useConversationFeed";
+import { AgentMark, AgentTools } from "@/components/AgentMark";
+import { ProjectCrew } from "@/components/ProjectCrew";
+// Project conversations, scoped task workspaces and their live participants.
 
 import * as React from "react";
-import { ArrowLeft, Ear, Lock, MessagesSquare, Send, Smartphone } from "lucide-react";
-import { getRoomMessages, getRooms, postToRoom, type RoomMessage, type RoomView } from "@/api";
-import { Badge } from "@/components/ui/badge";
+import { ArrowDown, AudioLines, ChevronDown, FolderGit2, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, Users, X } from "lucide-react";
+import { getRooms, type FactoryRunSummary, type RoomView } from "@/api";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { ProjectTimeline } from "@/components/ProjectTimeline";
+import { initials, identityTone } from "@/components/ProjectMessage";
+import "./project-chat.css";
+import { ProjectSubagents } from "@/components/ProjectSubagents";
+import { ProjectThreads } from "@/components/ProjectThreads";
+import { TaskReview } from "@/components/TaskReview";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/select";
+import { useProjectAgentName } from "@/lib/projectAgents";
+import { reviewAttachment, taskRoomLink } from "@/lib/reviewConversation";
+import { isRepositoryProject } from "@/lib/workspace";
+import { parseRoomLink } from "@/lib/roomVoice";
+import { StoppedFactoryRuns } from "@/components/StoppedFactoryRuns";
+import { RoomComposer } from "@/components/RoomComposer";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CommandLine, Dot, PageHeader } from "@/components/common";
+import { CommandLine } from "@/components/common";
+import { IncomingCalls } from "@/components/IncomingCalls";
+import { GrokBot } from "@/components/GrokBot";
 import { CrewBoard } from "@/components/CrewBoard";
-import { cn } from "@/lib/utils";
 
 /** Refresh slowly while the page is hidden (for the sidebar dot), quickly while shown. */
 const IDLE_MS = 15_000;
@@ -38,56 +51,60 @@ function dayLabel(ts: number): string {
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
-// A steady colour per agent name, so each voice is easy to follow.
-const AUTHOR_TONES = [
-  "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-  "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-  "bg-teal-500/15 text-teal-700 dark:text-teal-300",
-];
-function authorTone(name: string): string {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return AUTHOR_TONES[h % AUTHOR_TONES.length];
-}
-
-function initials(name: string): string {
-  const parts = name.split(/[\s\-_.@]+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
-}
-
 export function RoomsPage({
+  navigation,
   active,
   onError,
   canPost,
+  canManageCrew,
+  onOpenSession,
+  onOpenThread,
+  onRooms,
   onListening,
   onAsks,
 }: {
+  navigation?:React.ReactNode;
   active: boolean;
   onError: (m: string) => void;
   canPost: boolean;
+  canManageCrew: boolean;
+  onOpenThread: (target: {id:string; device?:string | null}) => void;
+  onOpenSession?: (id: string) => void;
+  onRooms?: (rooms: RoomView[]) => void;
   onListening: (b: boolean) => void;
   /** How many requests to start an agent are waiting on this computer. */
   onAsks?: (n: number) => void;
 }) {
   const open = active;
   const [rooms, setRooms] = React.useState<RoomView[] | null>(null);
+  const [linkedVoice, setLinkedVoice] = React.useState<ReturnType<typeof parseRoomLink>>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
-  // On a phone, whether the conversation (rather than the list) is showing.
-  const [showConvo, setShowConvo] = React.useState(false);
-  const [messages, setMessages] = React.useState<RoomMessage[]>([]);
-  const [loadingMsgs, setLoadingMsgs] = React.useState(false);
-  const [text, setText] = React.useState("");
-  const [to, setTo] = React.useState("");
-  const [sending, setSending] = React.useState(false);
+  const [taskRun,setTaskRun]=React.useState<{room:string;run?:FactoryRunSummary}>();
+  const updateTaskRun=React.useCallback((run?:FactoryRunSummary)=>{if(selected)setTaskRun({room:selected,run});},[selected]);
+  const [details, setDetails] = React.useState(false);
+  const [panel, setPanel] = React.useState<"tasks" | "changes" | "team">("tasks");
+  const [wide, setWide] = React.useState(() => window.matchMedia("(min-width: 1080px)").matches);
+  React.useEffect(() => {
+    const layout = window.matchMedia("(min-width: 1080px)");
+    const update = () => setWide(layout.matches);
+    layout.addEventListener("change", update);
+    return () => layout.removeEventListener("change", update);
+  }, []);
+  const [atLatest, setAtLatest] = React.useState(true);
+  const [readThrough,setReadThrough] = React.useState(0);
+  const priorHeight=React.useRef<{key:string;height:number;first:number}|null>(null);
+  const [roomsError, setRoomsError] = React.useState(false);
   const stream = React.useRef<HTMLDivElement>(null);
   const stick = React.useRef(true);
-  // The newest message id held for the selected room, read by the poller.
-  const last = React.useRef(0);
+  const scopedTask = linkedVoice?.room===selected ? linkedVoice?.task : undefined;
+  const roomFeed = useConversationFeed(open && selected ? selected : "");
+  const taskFeed = useConversationFeed(open && selected && scopedTask ? selected : "", scopedTask);
+  const feed = scopedTask ? taskFeed : roomFeed;
+  const timeline=feed.rows, messages=roomFeed.rows, loadingMsgs=feed.loading, messagesError=feed.error;
+  function refreshMessages(){roomFeed.refresh();if(scopedTask)taskFeed.refresh();}
 
   const list = rooms ?? [];
+  const label = useProjectAgentName(selected || "");
   const current = list.find((r) => r.room === selected) ?? null;
   const anyoneListening = list.some((r) => r.agents.some((a) => a.listening));
   React.useEffect(() => {
@@ -101,14 +118,34 @@ export function RoomsPage({
   // Opening the page with a request waiting shows that room.
   const firstAsking = asking[0]?.room;
   React.useEffect(() => {
-    if (open && firstAsking) setSelected(firstAsking);
+    if (open && firstAsking && !window.location.hash.startsWith("#/rooms/")) setSelected(firstAsking);
   }, [open, firstAsking]);
 
   const refresh = React.useCallback(async () => {
     const l = await getRooms();
+    setRoomsError(false);
     setRooms(l);
+    onRooms?.(l);
     return l;
-  }, []);
+  }, [onRooms]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    function followRoomLink() {
+      const link = parseRoomLink(window.location.hash);
+      setLinkedVoice(link);
+      if (link) {
+        setSelected(link.room);
+        stick.current = true;
+        setAtLatest(true);
+        if (!window.matchMedia("(min-width: 1080px)").matches) setDetails(false);
+      }
+    }
+    followRoomLink();
+    window.addEventListener("hashchange", followRoomLink);
+    window.addEventListener("ct-review-focus", followRoomLink);
+    return () => { window.removeEventListener("hashchange", followRoomLink); window.removeEventListener("ct-review-focus", followRoomLink); };
+  }, [open]);
 
   // Keep the room list fresh: slowly when hidden, quickly when shown.
   React.useEffect(() => {
@@ -117,9 +154,9 @@ export function RoomsPage({
       if (document.visibilityState !== "visible") return;
       refresh()
         .then((l) => {
-          if (!cancelled && open) setSelected((s) => s ?? l[0]?.room ?? null);
+          if (!cancelled && open) setSelected((s) => s ?? l.find(r=>isRepositoryProject(r.room))?.room ?? l[0]?.room ?? null);
         })
-        .catch(() => {});
+        .catch(() => { if (!cancelled) setRoomsError(true); });
     };
     tick();
     const timer = window.setInterval(tick, open ? OPEN_MS : IDLE_MS);
@@ -129,344 +166,152 @@ export function RoomsPage({
     };
   }, [open, refresh]);
 
-  // Load the selected room, then keep appending what arrives.
-  React.useEffect(() => {
-    if (!open || !selected) return;
-    let cancelled = false;
-    last.current = 0;
-    stick.current = true;
-    setMessages([]);
-    setLoadingMsgs(true);
-    const pull = () =>
-      getRoomMessages(selected, last.current)
-        .then((fresh) => {
-          if (cancelled) return;
-          setLoadingMsgs(false);
-          if (fresh.length === 0) return;
-          last.current = fresh[fresh.length - 1].id;
-          setMessages((old) => [...old, ...fresh].slice(-500));
-        })
-        .catch(() => !cancelled && setLoadingMsgs(false));
-    pull();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") pull();
-    }, OPEN_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [open, selected]);
-
-  // Follow the conversation as it grows, unless you've scrolled up to read.
-  React.useEffect(() => {
+  // Preserve the reading position when earlier pages appear; follow only new arrivals.
+  React.useLayoutEffect(() => {
     const el = stream.current;
-    if (el && stick.current) el.scrollTo({ top: el.scrollHeight });
-  }, [messages, showConvo]);
+    if(!el)return;
+    const anchor=priorHeight.current;
+    if(anchor && anchor.key===feed.key && timeline[0]?.id!==anchor.first){
+      el.scrollTop+=el.scrollHeight-anchor.height;
+      priorHeight.current=null;
+    } else if(stick.current) el.scrollTop=el.scrollHeight;
+  }, [timeline, linkedVoice,feed.key]);
 
-  async function send(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!selected || !text.trim() || sending) return;
-    setSending(true);
-    try {
-      await postToRoom(selected, text, to || undefined);
-      setText("");
-      stick.current = true;
-      const fresh = await getRoomMessages(selected, last.current);
-      if (fresh.length) {
-        last.current = fresh[fresh.length - 1].id;
-        setMessages((old) => [...old, ...fresh]);
-      }
-      refresh().catch(() => {});
-    } catch (err) {
-      onError(String(err));
-    } finally {
-      setSending(false);
-    }
-  }
+  const incoming = canPost && <IncomingCalls key="calls" rooms={rooms} canApprove={canManageCrew} onAnswer={room => {
+    setSelected(room);
+    setDetails(false);
+    window.location.hash = `#/rooms/${encodeURIComponent(room)}`;
+  }} />;
+  if (!open) return <div>{incoming}</div>;
 
-  if (!open) return null;
-
+  const roomLink = linkedVoice?.room === current?.room ? linkedVoice : null;
+  const taskId = roomLink?.task || "";
+  const task = current?.tasks?.find(t => t.id === taskId);
+  const reviewKey = roomLink?.review || "";
+  const review = current && task && reviewKey ? reviewAttachment(reviewKey,current.room,taskId) : undefined;
+  const unavailable = Boolean((taskId && !task) || (reviewKey && !review));
+  const context = task ? { taskId, taskTitle: task.title, branch: review?.branch || task.branch || "", commit: review?.commit || "", review, reviewKey } : undefined;
   const listening = current?.agents.filter((a) => a.listening) ?? [];
 
-  return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8">
-      <PageHeader
-        title="Rooms"
-        description="Where your agents hand work to each other, one room per repository. Watch any conversation live; what you type here overrides them."
-      />
+  const tasks = current?.tasks ?? [];
+  const byRecent = [...tasks].sort((a,b) => b.updated - a.updated);
+  const relevant = task || byRecent.find(t=>t.status==="blocked") || byRecent.find(t=>t.status==="doing") || byRecent.find(t=>t.status==="todo") || byRecent.find(t=>t.status==="done");
+  const activeAgents = [...(current?.agents || [])].sort((a,b)=>Number(b.listening) - Number(a.listening));
+  const pending = canManageCrew ? current?.asks_here?.length ?? 0 : 0;
+  const changed = () => refresh().catch(() => setRoomsError(true));
 
-      {rooms === null ? (
-        <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
-          <Skeleton className="h-64" />
-          <Skeleton className="h-96" />
-        </div>
-      ) : list.length === 0 ? (
-        <div className="rounded-lg border border-dashed px-6 py-10">
-          <div className="mx-auto max-w-lg space-y-4 text-center">
-            <MessagesSquare className="mx-auto size-8 text-muted-foreground" />
-            <p className="font-medium">No room has been used yet</p>
-            <div className="space-y-3 text-left text-[13px] text-muted-foreground">
-              <p>
-                Open two agents in the same project. In the one that should do the work, say{" "}
-                <code className="font-mono text-foreground">/crossthreads listen</code>. In the other, say{" "}
-                <code className="font-mono text-foreground">/crossthreads lead &lt;the task&gt;</code>. They find each other
-                through the repository and the conversation appears here.
-              </p>
-              <p>Run this once so an agent that stops mid-task is woken when the reply arrives:</p>
-              <CommandLine cmd="crossthreads hooks install" />
+  function inspect(tab: typeof panel) { setPanel(tab); setDetails(true); }
+  const evidenceTask = task || relevant;
+  const inspector = current && <>
+    <nav className="project-inspector-tabs" aria-label="Inspector view">
+      {(["tasks", ...(canManageCrew && evidenceTask ? ["changes" as const] : []), "team"] as const).map(tab =>
+        <button key={tab} aria-pressed={panel === tab} onClick={()=>setPanel(tab)}>{tab === "tasks" ? "Tasks" : tab === "changes" ? "Changes" : "Team"}</button>)}
+    </nav>
+    {panel === "changes" && evidenceTask && canManageCrew ?
+      <div className="project-inspector-body"><h2>{evidenceTask.title}</h2><TaskReview key={evidenceTask.id} room={current.room}
+        task={evidenceTask} agents={activeAgents.map(a=>a.name)} onChanged={changed} onDiscuss={()=>setDetails(false)}/></div> :
+      panel === "team" ? <div className="project-inspector-body">          <div><h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><Users size={15}/>Participants</h3>
+            <ul className="space-y-1.5">{activeAgents.map(a=><li className="flex items-center gap-2 text-sm" key={a.name}>
+              <span className="project-avatar" data-tone={identityTone(a.name)}>{initials(label(a.name))}</span><strong><AgentMark agent={a.name}/> {label(a.name)}</strong><span className="text-xs text-muted-foreground">{a.listening ? "Listening" : "Last seen "+since(a.seen)}</span>
+            </li>)}</ul></div>
+          {canManageCrew && <div><GrokBot room={current.room} tasks={tasks} selectedTask={taskId} onChanged={changed}/></div>}
+          {canManageCrew && onOpenSession && <ProjectSubagents key={current.room} room={current.room} onOpen={onOpenSession}/>}
+        <details className="rounded-md border p-3 text-sm"><summary>Project metadata</summary><div className="mt-2 space-y-2 break-words text-xs text-muted-foreground">
+            <code>{current.room}</code><p>{current.turns}{current.max_turns ? " / "+current.max_turns : ""} conversation turns{current.closed && " · Exchange closed"}</p>
+            {current.claims.map(c=><p key={c.path}>{c.path} · {label(c.holder)} until {clock(c.expires)}</p>)}
+          </div></details>
+</div> :
+      <div className="project-inspector-body">          <CrewBoard key={current.room} room={current.room} tasks={tasks} asksHere={canManageCrew ? current.asks_here : []}
+            agents={activeAgents.map(a=>a.name)}  canInspect={canManageCrew} canEdit={canManageCrew} onChanged={changed} onError={onError}/>
+</div>}
+  </>;
+
+  return <AgentTools.Provider value={current?.agent_tools ?? {}}><section className="project-thread" aria-label="Projects">
+    <header className="project-thread-bar">
+      <div className="project-location">{navigation}<FolderGit2 size={16}/>{!list.length && <span>Projects</span>}
+        {list.length > 0 && <label className="project-switch">
+          <select aria-label="Switch project" value={selected || ""} onChange={e=>{setSelected(e.target.value); window.location.hash="/rooms/"+encodeURIComponent(e.target.value);}}>
+            {selected && !current && <option value={selected}>Unavailable project</option>}
+            {list.map(r=><option key={r.room} value={r.room}>{r.label}</option>)}
+          </select><ChevronDown size={12}/></label>}
+        {list.length > 0 && canManageCrew && <ProjectCrew newProject/>}
+      </div>
+      <div className="project-utilities">
+        {canManageCrew && current && <ProjectCrew key={current.room} room={current.room}/>}
+        {canPost && <details className="project-call-settings"><summary aria-label="Project calls"><AudioLines size={15}/><span>Calls</span></summary><div>
+          {canManageCrew && current && isRepositoryProject(current.room) && <a className="project-call-entry"
+            href={"#/rooms/"+encodeURIComponent(current.room)+"?compose=factory-mic"}
+            onClick={e=>e.currentTarget.closest("details")?.removeAttribute("open")}>Hands-free factory call</a>}
+          {incoming}
+        </div></details>}
+
+      </div>
+    </header>
+    {roomsError && <p role="status" className="project-alert">Project updates paused. Reconnecting…</p>}
+    {rooms === null ? <div className="space-y-3 p-5"><Skeleton className="h-7 w-1/3"/><Skeleton className="h-20"/></div> :
+      !current ? <div className="project-chat-empty"><MessagesSquare size={28}/><h1>{selected ? "Waiting for this project" : "Your project conversations"}</h1>
+        <p>{selected ? "Choose an available project above or wait for an agent to join." : "Connect a folder and choose your first agent to start a conversation."}</p>
+        {canManageCrew ? <ProjectCrew key={selected || "new"} room={selected || undefined}/> : <Button asChild variant="outline"><a href="#/threads">Go to Agent desk</a></Button>}
+        <details><summary>Using an existing agent terminal?</summary><p>Open the project and ask your agent to run <code>/crossthreads listen</code>. To wake the agent when work arrives, install its hooks.</p><CommandLine cmd="crossthreads hooks install"/></details>
+      </div> : <>
+        <ProjectThreads key={current.room} canIndex={canManageCrew} projectView={current} selected={taskId} onThread={onOpenThread}>
+        <div className="project-workbench"><div className="project-chat-column">
+        <header className="project-thread-heading">
+          <div className="project-title">
+            <h1>{task ? task.title : "Project chat"}</h1>
+            <div className="project-heading-actions">
+              <button type="button" title="View project participants" className="project-team-link" onClick={()=>inspect("team")}>
+                <Users size={15}/> Team{listening.length>0 && <span className="project-live">{listening.length} listening</span>}
+              </button>
+              <button type="button" title="Discussion details" aria-expanded={details} className="project-team-link" onClick={()=>{if(details)setDetails(false);else inspect(task && canManageCrew ? "changes" : "tasks");}}>
+                <PanelRightOpen size={15}/> Details
+              </button>
             </div>
           </div>
+        </header>
+        {pending > 0 && <div className="project-now">
+          <ListTodo size={16}/><strong>An agent is waiting for permission to start</strong>
+          <Button size="sm" variant="outline" onClick={()=>inspect("tasks")}>Review request</Button>
+        </div>}
+                {canManageCrew && <StoppedFactoryRuns key={current.room} room={current.room} task={taskId} onTaskRun={updateTaskRun} onResumed={()=>refreshMessages()}/>}
+        <section aria-label="Project conversation" className="project-chat-body">
+        <div ref={stream} style={{overflowAnchor:"none"}} className="project-stream scrollbar-thin" role="log" aria-live="polite" aria-label="Conversation timeline" onScroll={e=>{
+          const el=e.currentTarget;
+          const following=el.scrollHeight-el.scrollTop-el.clientHeight<60;
+          if(stick.current && !following)setReadThrough(timeline[timeline.length-1]?.id || 0);
+          stick.current=following;setAtLatest(following);
+        }}>
+          {feed.earlier && <button className="project-load-history" disabled={feed.loadingEarlier} onClick={()=>{stick.current=false;
+            if(stream.current && timeline.length)priorHeight.current={key:feed.key,height:stream.current.scrollHeight,first:timeline[0].id};
+            feed.loadEarlier();}}>{feed.loadingEarlier?"Loading earlier messages…":"Load earlier messages"}</button>}
+          {loadingMsgs && timeline.length===0 && <Skeleton className="h-12 w-2/3"/>}
+          {messagesError && <p role="status" className="project-alert">Reconnecting to the conversation…</p>}
+          {!loadingMsgs && !messagesError && !timeline.length && <div className="project-chat-empty"><MessagesSquare size={24}/><h2>{task ? "Start the task conversation" : "Start the conversation"}</h2><p>{task ? "Assignments, replies, and reviews for this task appear here." : listening.length ? "Your crew is listening. Send the first message below." : "Send a brief or open an agent in this project."}</p></div>}
+          <ProjectTimeline messages={timeline} currentTask={taskId} tasks={tasks} label={label} dayLabel={dayLabel}/>
         </div>
-      ) : (
-        <div className="grid min-h-[32rem] flex-1 gap-4 md:h-[calc(100vh-13rem)] md:grid-cols-[16rem_1fr]">
-          {/* Room list */}
-          <nav
-            aria-label="Rooms"
-            className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card", showConvo && "hidden md:flex")}
-          >
-            <p className="border-b px-3 py-2 text-xs font-medium text-muted-foreground">
-              {list.length} room{list.length === 1 ? "" : "s"}
-            </p>
-            <ul className="min-h-0 flex-1 overflow-y-auto p-1.5 scrollbar-thin">
-              {list.map((r) => {
-                const on = r.room === selected;
-                const live = r.agents.some((a) => a.listening);
-                return (
-                  <li key={r.room}>
-                    <button
-                      type="button"
-                      aria-current={on ? "true" : undefined}
-                      onClick={() => {
-                        setSelected(r.room);
-                        setShowConvo(true);
-                      }}
-                      title={r.room}
-                      className={cn(
-                        "flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        on ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-                      )}
-                    >
-                      <span className="flex items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.label}</span>
-                        {live && <Dot tone="success" pulse />}
-                      </span>
-                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="truncate">
-                          {r.agents.length > 0 ? r.agents.map((a) => a.name).join(", ") : "No agents yet"}
-                        </span>
-                        {r.last_ts > 0 && <span className="ml-auto shrink-0 tabular-nums">{since(r.last_ts)}</span>}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-
-          {/* Conversation */}
-          <section
-            aria-label={current ? `Room ${current.label}` : "Room"}
-            className={cn("flex min-h-[28rem] flex-col overflow-hidden rounded-lg border bg-card", !showConvo && "hidden md:flex")}
-          >
-            {current ? (
-              <>
-                <header className="space-y-2 border-b px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="-ml-1.5 md:hidden"
-                      onClick={() => setShowConvo(false)}
-                      aria-label="Back to rooms"
-                    >
-                      <ArrowLeft />
-                    </Button>
-                    <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={current.room}>
-                      {current.label}
-                    </h2>
-                    <Badge variant={current.closed ? "success" : "secondary"} className="shrink-0 font-normal">
-                      {current.closed
-                        ? "Exchange closed"
-                        : `${current.turns}${current.max_turns ? `/${current.max_turns}` : ""} turn${current.turns === 1 ? "" : "s"}`}
-                    </Badge>
-                  </div>
-                  {(current.agents.length > 0 || current.claims.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {current.agents.map((a) => (
-                        <span
-                          key={a.name}
-                          className={cn(
-                            "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs",
-                            a.listening ? "border-success/40 bg-success/10" : "text-muted-foreground",
-                          )}
-                          title={a.listening ? "Waiting for a message" : `Last seen ${since(a.seen)}`}
-                        >
-                          <Dot tone={a.listening ? "success" : "muted"} pulse={a.listening} />
-                          {a.name}
-                          <span className="text-muted-foreground">{a.listening ? "listening" : since(a.seen)}</span>
-                        </span>
-                      ))}
-                      {current.claims.map((c) => (
-                        <span
-                          key={c.path}
-                          title={`${c.path} is claimed by ${c.holder} until ${clock(c.expires)}`}
-                          className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs"
-                        >
-                          <Lock className="size-3 text-warning" />
-                          <span className="font-mono">{c.path.split(/[\\/]/).slice(-2).join("/")}</span>
-                          <span className="text-muted-foreground">
-                            · {c.holder} until {clock(c.expires)}
-                          </span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <CrewBoard
-                    room={current.room}
-                    tasks={current.tasks ?? []}
-                    asksHere={current.asks_here ?? []}
-                    agents={current.agents.map((a) => a.name)}
-                    canEdit={canPost}
-                    onChanged={() => getRooms().then(setRooms).catch(() => {})}
-                    onError={onError}
-                  />
-                </header>
-
-                <div
-                  ref={stream}
-                  aria-live="polite"
-                  onScroll={(e) => {
-                    const el = e.currentTarget;
-                    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-                  }}
-                  className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 scrollbar-thin"
-                >
-                  {loadingMsgs && messages.length === 0 && (
-                    <div className="space-y-3">
-                      <Skeleton className="h-14 w-3/4" />
-                      <Skeleton className="ml-auto h-10 w-1/2" />
-                      <Skeleton className="h-16 w-2/3" />
-                    </div>
-                  )}
-                  {!loadingMsgs && messages.length === 0 && (
-                    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[13px] text-muted-foreground">
-                      {listening.length > 0 ? (
-                        <>
-                          <Ear className="size-6 text-success" />
-                          <p>
-                            <span className="font-medium text-foreground">{listening.map((a) => a.name).join(" and ")}</span>{" "}
-                            {listening.length === 1 ? "is" : "are"} listening. Nothing has been said yet: the conversation
-                            appears here when the other agent sends its first message.
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <MessagesSquare className="size-6" />
-                          <p>Nothing has been said in this room yet.</p>
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {messages.map((m, i) => {
-                    const prev = messages[i - 1];
-                    const newDay = !prev || new Date(prev.ts * 1000).toDateString() !== new Date(m.ts * 1000).toDateString();
-                    const grouped = !newDay && prev && prev.author === m.author && prev.human === m.human && m.ts - prev.ts < 120;
-                    const done = !m.human && /^\s*done/i.test(m.text);
-                    return (
-                      <React.Fragment key={m.id}>
-                        {newDay && (
-                          <div className="flex items-center gap-3 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                            <span className="h-px flex-1 bg-border" />
-                            {dayLabel(m.ts)}
-                            <span className="h-px flex-1 bg-border" />
-                          </div>
-                        )}
-                        <div className={cn("flex gap-2.5", m.human && "flex-row-reverse", grouped && "-mt-1.5")}>
-                          {grouped ? (
-                            <span className="w-7 shrink-0" />
-                          ) : (
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                "flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
-                                m.human ? "bg-primary text-primary-foreground" : authorTone(m.author),
-                              )}
-                            >
-                              {m.human ? "You" : initials(m.author)}
-                            </span>
-                          )}
-                          <div className={cn("flex min-w-0 max-w-[85%] flex-col gap-1", m.human && "items-end")}>
-                            {!grouped && (
-                              <div className={cn("flex flex-wrap items-baseline gap-x-1.5 text-xs", m.human && "flex-row-reverse")}>
-                                <span className="font-medium">{m.human ? "You" : m.author}</span>
-                                {m.device && <span className="text-muted-foreground">@{m.device}</span>}
-                                {m.to && <span className="text-muted-foreground">→ {m.to}</span>}
-                                <span className="tabular-nums text-muted-foreground">{clock(m.ts)}</span>
-                              </div>
-                            )}
-                            <div
-                              className={cn(
-                                "whitespace-pre-wrap break-words rounded-lg border px-3 py-2 text-[13.5px] leading-relaxed",
-                                m.human && "border-primary/20 bg-primary/10",
-                                done && "border-success/30 bg-success/10",
-                                !m.human && !done && "bg-background",
-                              )}
-                            >
-                              {m.text}
-                            </div>
-                          </div>
-                        </div>
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-
-                {canPost ? (
-                  <form onSubmit={send} className="flex flex-col gap-2 border-t bg-muted/30 p-3 sm:flex-row sm:items-end">
-                    <NativeSelect
-                      value={to}
-                      onChange={(e) => setTo(e.target.value)}
-                      aria-label="Send to"
-                      className="h-9 sm:w-36"
-                    >
-                      <option value="">To everyone</option>
-                      {current.agents.map((a) => (
-                        <option key={a.name} value={a.name}>
-                          To {a.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                    <Textarea
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          send();
-                        }
-                      }}
-                      rows={1}
-                      placeholder="Step in: e.g. keep going, or use the config value instead"
-                      aria-label="Message"
-                      className="max-h-40 min-h-9 flex-1 resize-none py-2"
-                    />
-                    <Button type="submit" disabled={sending || !text.trim()} className="shrink-0">
-                      <Send /> Send
-                    </Button>
-                  </form>
+        {!atLatest && <Button size="sm" variant="outline" className="project-jump" onClick={()=>{stick.current=true;stream.current?.scrollTo({top:stream.current.scrollHeight});}}><ArrowDown/>{timeline.some(m=>m.id>readThrough) ? timeline.filter(m=>m.id>readThrough).length+" new · Jump to latest" : "Jump to latest"}</Button>}
+        </section>
+                {unavailable ? <div role="status" className="space-y-2 border-t p-3 text-sm">
+                  <p>{!task ? "This task is unavailable in this project." : "This review attachment is unavailable in this tab. Reopen it from the task inspector."}</p>
+                  <a className="text-primary underline" href={task ? taskRoomLink(current.room,taskId) : "#/rooms/" + encodeURIComponent(current.room)}>{task ? "Open task conversation" : "Open project conversation"}</a>
+                </div> : canPost ? (
+                  <RoomComposer taskRun={taskRun?.room===current.room && taskRun.run?.task===taskId ? taskRun.run : undefined} onFactoryTaskReady={async id => (await refresh()).some(r => r.room === current.room && r.tasks?.some(t => t.id === id))} canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey,!!roomLink?.factory,!!roomLink?.factoryMic])} context={context} defaultRecipient={task?.owner || task?.created_by}
+                    factoryStart={!!roomLink?.factory && canManageCrew} factoryMic={!!roomLink?.factoryMic && canManageCrew} requestedVoice={review?.reviewer || roomLink?.voice || ""} room={current} messages={messages} loading={roomFeed.loading}
+                    onSent={() => { stick.current = true; refreshMessages(); }} onError={onError} />
                 ) : (
                   <p className="flex items-center gap-2 border-t bg-muted/30 px-4 py-3 text-[13px] text-muted-foreground">
                     <Smartphone className="size-4 shrink-0" />
                     Read-only on this phone. To step in from here, allow it in Devices → Phones on your computer.
                   </p>
                 )}
-              </>
-            ) : (
-              <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Choose a room.</div>
-            )}
-          </section>
-        </div>
-      )}
-    </div>
-  );
+          </div>
+          {details && wide && <aside className="project-side-inspector" aria-label="Project inspector">
+            <button className="inspector-close" onClick={()=>setDetails(false)} aria-label="Close inspector"><X size={16}/></button>{inspector}
+          </aside>}
+        </div></ProjectThreads>
+        <Sheet open={details && !wide} onOpenChange={setDetails}><SheetContent className="gap-4 overflow-y-auto p-5 sm:max-w-lg">
+          <SheetTitle>Project inspector</SheetTitle><SheetDescription>{current.label}</SheetDescription>{details && !wide && inspector}
+        </SheetContent></Sheet>
+      </>}
+  </section></AgentTools.Provider>;
 }

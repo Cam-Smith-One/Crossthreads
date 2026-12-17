@@ -86,7 +86,7 @@ pub(crate) fn resume_args(program: &str, id: &str) -> Option<Vec<String>> {
         // Codex: `codex resume <uuid>`.
         "codex" => Some(vec!["resume".to_string(), id.to_string()]),
         // Grok Build: `grok --resume <session-id>`.
-        "grok" => Some(vec!["--resume".to_string(), id.to_string()]),
+        "grok" | "gemini" => Some(vec!["--resume".to_string(), id.to_string()]),
         _ => None,
     }
 }

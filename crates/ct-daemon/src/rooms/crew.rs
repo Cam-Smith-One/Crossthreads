@@ -7,9 +7,11 @@
 //! lead waits with `gather` until its tasks are all done or blocked. The board
 //! travels to the user's other devices that may message.
 
+pub mod evidence;
+
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ct_store::{RoomTask, TaskChange};
 use serde::{Deserialize, Serialize};
 
@@ -80,20 +82,84 @@ impl Daemon {
             return Ok(format!("Error: at most {MAX_PLAN} tasks in one plan."));
         }
         let room = room_id(room);
+        let created = self.assign_tasks(&me, &room, tasks, None)?;
+        let all = self.read_lock().room_tasks(&room)?;
+        Ok(format!(
+            "Planned {} task(s) in '{}'.\n{}\nCall crossthreads_gather(me, room) to wait for them.",
+            created.len(),
+            room_label(&room),
+            board_text(&room, &all)
+        ))
+    }
+
+    pub(crate) fn workspace_task(
+        &self,
+        room: &str,
+        title: &str,
+        brief: &str,
+        request: Option<&str>,
+    ) -> Result<crate::Response> {
+        anyhow::ensure!(!room.trim().is_empty(), "Choose a room.");
+        let title = title.trim();
+        let brief = brief.trim();
+        anyhow::ensure!(
+            !title.is_empty()
+                && title.chars().count() <= ct_store::crew::MAX_TITLE
+                && brief.chars().count() <= ct_store::crew::MAX_BRIEF,
+            "Use a title of 1–200 characters and a brief up to 8000 characters."
+        );
+        if let Some(request) = request {
+            anyhow::ensure!(
+                (1..=128).contains(&request.len())
+                    && request
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+                "Invalid request ID."
+            );
+        }
+        let spec = TaskSpec {
+            title: title.into(),
+            brief: brief.into(),
+            ..Default::default()
+        };
+        let task = self
+            .assign_tasks("human", &room_id(room), &[spec], request)?
+            .pop()
+            .context("The workspace task was not created.")?;
+        Ok(crate::Response::WorkspaceTask { task })
+    }
+
+    fn assign_tasks(
+        &self,
+        me: &str,
+        room: &str,
+        tasks: &[TaskSpec],
+        request: Option<&str>,
+    ) -> Result<Vec<RoomTask>> {
         let device = self.device_name();
         let mut created = Vec::new();
         let mut sent = Vec::new();
-        {
-            let store = self.write_lock();
+        self.write_lock().crew_transaction(|store| {
+            if let Some(request) = request {
+                if let Some(id) = store.workspace_task_receipt(room, request)? {
+                    let task = store.task(&id)?.context("Previous task was removed.")?;
+                    anyhow::ensure!(
+                        task.title == tasks[0].title && task.brief == tasks[0].brief,
+                        "This request ID already belongs to a different task."
+                    );
+                    created.push(task);
+                    return Ok(());
+                }
+            }
             for spec in tasks {
                 let owner = spec.to.as_deref().and_then(norm).unwrap_or_default();
                 let t = store.add_task(
-                    &room,
+                    room,
                     &spec.title,
                     &spec.brief,
                     &owner,
                     &spec.files,
-                    &me,
+                    me,
                     &device,
                     ms(),
                 )?;
@@ -113,25 +179,90 @@ impl Daemon {
                          when finished, status=\"done\" with a short result (or \"blocked\" with why).",
                         t.id
                     ));
-                    let id = store.room_post(&room, &me, &text, Some(&owner), false, now())?;
+                    let id = store.room_post(room, me, &text, Some(&owner), false, now())?;
                     sent.push(id);
+                }
+                if let Some(request) = request {
+                    store.record_workspace_task(room, request, &t.id)?;
                 }
                 created.push(t);
             }
-            store.room_touch(&room, &me, now())?;
-        }
+            store.room_touch(room, me, now())
+        })?;
         self.rooms_changed();
         for id in sent {
             self.relay(id);
         }
         self.sync_soon();
-        let all = self.read_lock().room_tasks(&room)?;
-        Ok(format!(
-            "Planned {} task(s) in '{}'.\n{}\nCall crossthreads_gather(me, room) to wait for them.",
-            created.len(),
-            room_label(&room),
-            board_text(&room, &all)
-        ))
+        Ok(created)
+    }
+
+    pub(crate) fn room_handoff(
+        &self,
+        me: &str,
+        room: &str,
+        to: &str,
+        question: &str,
+        context: &str,
+    ) -> Result<String> {
+        let me =
+            norm(me).ok_or_else(|| anyhow::anyhow!("Supply the coordinating agent's name."))?;
+        let to = norm(to).ok_or_else(|| anyhow::anyhow!("Choose a specialist."))?;
+        anyhow::ensure!(
+            me != to && !room.trim().is_empty() && !question.trim().is_empty(),
+            "Choose another agent, a room and a question."
+        );
+        anyhow::ensure!(
+            question.trim().chars().count() <= ct_store::crew::MAX_TITLE
+                && context.trim().chars().count() <= ct_store::crew::MAX_BRIEF
+                && me.chars().count() <= 120 && to.chars().count() <= 120,
+            "Use a question of up to 200 characters, context of up to 8000 and agent names of up to 120."
+        );
+        let spec = TaskSpec {
+            title: question.trim().into(),
+            brief: context.trim().into(),
+            to: Some(to.clone()),
+            ..Default::default()
+        };
+        let tasks = self.assign_tasks(&me, &room_id(room), &[spec], None)?;
+        Ok(format!("Assigned {} to {to}. Use crossthreads_handoff_result with this ID to receive the reply. If the specialist is offline, request an agent for this task.", tasks[0].id))
+    }
+
+    pub(crate) fn room_handoff_result(
+        &self,
+        me: &str,
+        room: &str,
+        id: &str,
+        timeout: u64,
+    ) -> Result<String> {
+        let me =
+            norm(me).ok_or_else(|| anyhow::anyhow!("Supply the coordinating agent's name."))?;
+        let room = room_id(room);
+        let deadline = Instant::now() + Duration::from_secs(timeout.min(super::MAX_WAIT));
+        loop {
+            let seen = self.rooms.generation();
+            let task = self
+                .read_lock()
+                .task(id)?
+                .filter(|task| task.room == room && task.created_by == me)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No handoff with that ID for this coordinator in this room.")
+                })?;
+            if !task.open() {
+                return Ok(format!(
+                    "{} [{}] from {}\n{}",
+                    task.id, task.status, task.owner, task.result
+                ));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(format!(
+                    "{} [{}] with {}. Call crossthreads_handoff_result again with the same ID.",
+                    task.id, task.status, task.owner
+                ));
+            }
+            self.rooms.wait(seen, left);
+        }
     }
 
     /// `task`: move a task along (status, result, owner, files).
@@ -151,8 +282,14 @@ impl Daemon {
         };
         let device = self.device_name();
         let owner_norm = owner.map(|o| norm(o).unwrap_or_default());
-        let (t, note) = {
-            let store = self.write_lock();
+        let change = self.write_lock().crew_transaction(|store| {
+            if !room.trim().is_empty()
+                && !store
+                    .task(id.trim())?
+                    .is_some_and(|t| t.room == room_id(room))
+            {
+                return Ok(None);
+            }
             let Some(t) = store.change_task(
                 id.trim(),
                 &TaskChange {
@@ -166,7 +303,7 @@ impl Daemon {
                 ms(),
             )?
             else {
-                return Ok(format!("Error: no task {id}."));
+                return Ok(None);
             };
             // Tell the lead (here, or on the device it planned from).
             let lead = if t.device == device || t.device.is_empty() {
@@ -180,15 +317,13 @@ impl Daemon {
                 if !t.result.is_empty() {
                     text.push_str(&format!("\n{}", t.result));
                 }
-                let room_key = if room.trim().is_empty() {
-                    t.room.clone()
-                } else {
-                    room_id(room)
-                };
-                note = Some(store.room_post(&room_key, &me, &text, Some(&lead), false, now())?);
-                store.room_touch(&room_key, &me, now())?;
+                note = Some(store.room_post(&t.room, &me, &text, Some(&lead), false, now())?);
+                store.room_touch(&t.room, &me, now())?;
             }
-            (t, note)
+            Ok(Some((t, note)))
+        })?;
+        let Some((t, note)) = change else {
+            return Ok(format!("Error: no task {id} in this room."));
         };
         self.rooms_changed();
         if let Some(id) = note {
@@ -318,8 +453,12 @@ fn worktree_dir(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
     let name = root.file_name()?.to_string_lossy().into_owned();
     let hash = Sha256::digest(root.to_string_lossy().as_bytes());
     let short: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    Some(worktree_base()?.join(format!("{name}-{short}")).join(id))
+}
+
+fn worktree_base() -> Option<std::path::PathBuf> {
     // CROSSTHREADS_WORKTREES moves them elsewhere (an absolute folder).
-    let base = std::env::var_os("CROSSTHREADS_WORKTREES")
+    std::env::var_os("CROSSTHREADS_WORKTREES")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
@@ -328,13 +467,14 @@ fn worktree_dir(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
                     .join("crossthreads")
                     .join("worktrees"),
             )
-        })?;
-    Some(base.join(format!("{name}-{short}")).join(id))
+        })
 }
 
 /// A task id is `tk_` and hex: safe in a path and a branch name.
 fn valid_task_id(id: &str) -> bool {
-    id.len() <= 32 && id.starts_with("tk_") && id[3..].chars().all(|c| c.is_ascii_hexdigit())
+    (4..=32).contains(&id.len())
+        && id.starts_with("tk_")
+        && id[3..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 impl Daemon {
@@ -422,7 +562,19 @@ impl Daemon {
             let made = if have_branch {
                 git(&root, &["worktree", "add", &path_s, &branch])
             } else {
-                git(&root, &["worktree", "add", "-b", &branch, &path_s, "HEAD"])
+                // Use the same immutable commit for checkout and review, even when
+                // the original branch advances during worktree creation.
+                git(&root, &["rev-parse", "--verify", "HEAD^{commit}"]).and_then(|base| {
+                    git(&root, &["worktree", "add", "-b", &branch, &path_s, &base])?;
+                    git(
+                        &root,
+                        &[
+                            "update-ref",
+                            &format!("refs/crossthreads/bases/{id}"),
+                            &base,
+                        ],
+                    )
+                })
             };
             if let Err(e) = made {
                 return Ok(format!("Couldn't create the worktree: {e}"));
@@ -608,7 +760,10 @@ impl Daemon {
 
     /// This computer's folder for a room: the room itself when it's a folder,
     /// else the folder of a recent session in that repository.
-    fn room_folder(&self, room: &str) -> Option<std::path::PathBuf> {
+    pub(crate) fn room_folder(&self, room: &str) -> Option<std::path::PathBuf> {
+        if let Some(root) = self.bound_crew_folder(room) {
+            return Some(root);
+        }
         let p = std::path::Path::new(room);
         if p.is_absolute() && p.is_dir() {
             return Some(p.to_path_buf());

@@ -22,6 +22,47 @@ pub enum Mode {
     Hybrid,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrewMember {
+    pub tool: String,
+    pub alias: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrewSessionRequest {
+    #[serde(default)]
+    pub voice_standby: bool,
+    pub expected_room: Option<String>,
+    pub project: String,
+    pub tool: String,
+    pub lead: String,
+    pub partner: Option<String>,
+    pub run_id: String,
+    #[serde(default)]
+    pub goal: String,
+    pub launch: bool,
+    pub roster: Option<Vec<CrewMember>>,
+    pub alias: Option<String>,
+    pub lead_alias: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FactoryRequest {
+    // Omit an unset option to preserve request identity for older saved runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_handoff: bool,
+    pub expected_head: Option<String>,
+    pub expected_base: Option<String>,
+    pub room: String,
+    pub project: String,
+    pub brief: String,
+    pub lead: String,
+    pub worker: String,
+    pub reviewer: String,
+    pub request_id: String,
+}
+
 /// A request from a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -61,12 +102,20 @@ pub enum Request {
     DiscoverDevices,
     /// Approve a peer (typically one returned by `DiscoverDevices`) and persist
     /// it to the federation config so it survives restarts.
-    ApprovePeer { name: String, addr: String },
+    ApprovePeer {
+        name: String,
+        addr: String,
+    },
     /// Remove an approved peer and persist the change.
-    RemovePeer { name: String },
+    RemovePeer {
+        name: String,
+    },
     /// Grant or withdraw "can message" for an approved peer: whether room
     /// messages are exchanged with it (SPEC FR-ROOM-08). Answers `Devices`.
-    SetPeerRooms { name: String, rooms: bool },
+    SetPeerRooms {
+        name: String,
+        rooms: bool,
+    },
     /// Search forwarded from a peer daemon during cross-device federation
     /// (ADR-010). Unlike `Search`, it runs **local-only** (never re-fans-out, so
     /// queries can't loop/amplify) and is gated by the shared `token`. The
@@ -102,17 +151,29 @@ pub enum Request {
     /// List saved (bookmarked or pinned) conversations.
     Saved,
     /// Open a conversation's source file in the OS default app / reveal it.
-    OpenSource { id: String },
+    OpenSource {
+        id: String,
+    },
     /// How to resume a conversation in its native tool (a runnable command where
     /// one exists, else reveal the transcript).
-    Resume { id: String },
+    Resume {
+        id: String,
+    },
     /// Forget a conversation: delete it from the index and tombstone it so it is
     /// not re-indexed.
-    Forget { id: String },
+    Forget {
+        id: String,
+    },
     /// Attach a free-text note to a conversation.
-    SetNote { id: String, note: String },
+    SetNote {
+        id: String,
+        note: String,
+    },
     /// Set the tags on a conversation.
-    SetTags { id: String, tags: Vec<String> },
+    SetTags {
+        id: String,
+        tags: Vec<String>,
+    },
     /// Build a paste-ready context block from the top matches for a query.
     Context {
         query: String,
@@ -158,14 +219,21 @@ pub enum Request {
     /// Onboard a second device in one paste: decode a pairing code (from another
     /// device's `GetFederationConfig`), adopt its token if we have none, and
     /// approve the embedded peer.
-    PairWithCode { code: String },
+    PairWithCode {
+        code: String,
+    },
     /// Read LLM provider auth status for the Settings → Models panel (secret-free).
     GetLlmConfig,
     /// Store (non-empty) or clear (empty) a provider's bring-your-own API key in
     /// the OS keychain. `provider` is `anthropic` | `openai`.
-    SetLlmKey { provider: String, key: String },
+    SetLlmKey {
+        provider: String,
+        key: String,
+    },
     /// Pin the active provider (`anthropic` | `openai`); empty clears the pin.
-    SetLlmProvider { provider: String },
+    SetLlmProvider {
+        provider: String,
+    },
     /// Cluster the indexed conversations into themes (for the UI map and MCP).
     Themes {
         #[serde(default)]
@@ -303,7 +371,9 @@ pub enum Request {
     // ---- local key (see `local_auth`) --------------------------------------
     /// Present this account's local key. A local client sends this first;
     /// without it only `ping` and the peer protocol answer. Answers `Ok`.
-    Hello { key: String },
+    Hello {
+        key: String,
+    },
     /// A one-time, 60-second ticket and link to sign the web app in. Answers
     /// `LoginTicket`.
     LoginTicket,
@@ -317,13 +387,20 @@ pub enum Request {
     /// Phone access settings and paired phones. Answers `Phone`.
     PhoneStatus,
     /// Turn the phone listener on or off. Answers `Phone`.
-    PhoneSetEnabled { enabled: bool },
+    PhoneSetEnabled {
+        enabled: bool,
+    },
     /// Open a one-time pairing code. Answers `PhonePairing`.
     PhonePair,
     /// Forget a paired phone. Answers `Phone`.
-    PhoneRevoke { id: String },
+    PhoneRevoke {
+        id: String,
+    },
     /// Let a paired phone post to rooms, or not. Answers `Phone`.
-    PhoneSetPost { id: String, can_post: bool },
+    PhoneSetPost {
+        id: String,
+        can_post: bool,
+    },
     // ---- rooms (SPEC §6.4) ------------------------------------------------
     /// Post a message to a room and, unless `wait` is false, block until a
     /// reply arrives (up to `timeout` seconds). Answers `Text`.
@@ -373,12 +450,28 @@ pub enum Request {
     },
     /// A message from the human, typed into the board.
     RoomPost {
+        task_id: Option<String>,
         room: String,
         text: String,
         #[serde(default)]
         to: Option<String>,
         #[serde(default)]
         author: Option<String>,
+    },
+    RoomHandoff {
+        me: String,
+        room: String,
+        to: String,
+        question: String,
+        #[serde(default)]
+        context: String,
+    },
+    RoomHandoffResult {
+        me: String,
+        room: String,
+        id: String,
+        #[serde(default = "default_room_wait")]
+        timeout: u64,
     },
     /// Lead a crew: put tasks on the room's board, each assigned to an agent
     /// here or `name@device`, and send each its brief (SPEC §6.10).
@@ -413,6 +506,79 @@ pub enum Request {
         #[serde(default = "default_room_wait")]
         timeout: u64,
     },
+    GrokBotRoom {
+        room: String,
+        enabled: Option<bool>,
+    },
+    LocalSpeechStatus,
+    PocketTtsStatus,
+    PocketTtsSynthesize {
+        text: String,
+        voice: Option<String>,
+    },
+    OpenProjectBrowser {
+        #[serde(default)]
+        factory_mic: bool,
+        room: String,
+        task: Option<String>,
+        voice: Option<String>,
+    },
+    TranscribeLocalSpeech {
+        wav: String,
+    },
+    GrokBotStatus,
+    GrokBotConfigure {
+        url: String,
+        bot: String,
+        token: Option<String>,
+    },
+    GrokBotAssign {
+        room: String,
+        id: String,
+        #[serde(default)]
+        retry: bool,
+        request_id: Option<String>,
+        source_task_id: Option<String>,
+    },
+    GrokBotPoll {
+        room: String,
+        id: String,
+    },
+    GrokBotSync,
+    /// Create an unassigned user task for this room.
+    WorkspaceTask {
+        room: String,
+        title: String,
+        #[serde(default)]
+        brief: String,
+        request_id: Option<String>,
+    },
+    WorkspaceAssign {
+        room: String,
+        id: String,
+        project: Option<String>,
+        owner: String,
+        request_id: String,
+    },
+    WorkspaceReview {
+        room: String,
+        id: String,
+        project: Option<String>,
+        reviewer: String,
+        expected_head: String,
+        expected_base: String,
+        request_id: String,
+    },
+    /// Inspect Git evidence for a room task, optionally preparing or revealing its worktree locally.
+    TaskChanges {
+        room: String,
+        id: String,
+        project: Option<String>,
+        #[serde(default)]
+        create: bool,
+        #[serde(default)]
+        open: bool,
+    },
     /// Give a task its own git branch (`ct/<task id>`) and worktree on this
     /// computer, or take the worktree away again (`remove`; the branch stays).
     RoomWorktree {
@@ -435,7 +601,16 @@ pub enum Request {
     },
     /// The user's answer to a request to start an agent on this device.
     /// Starts the agent when `allow`. Local only, never from peers or phones.
-    RoomLaunch { id: String, allow: bool },
+    RoomLaunch {
+        id: String,
+        allow: bool,
+    },
+    /// Native parent and child session transcripts in this local project.
+    ProjectSubagents {
+        room: String,
+        #[serde(default)]
+        index: bool,
+    },
     /// The room's task board, as text.
     RoomTasks {
         #[serde(default)]
@@ -444,10 +619,23 @@ pub enum Request {
     /// Every room with its agents, turns and claims, for the board.
     Rooms,
     /// Messages in a room after id `after`, oldest first, for the board.
+    TaskMessages {
+        room: String,
+        task_id: String,
+        before: Option<i64>,
+        #[serde(default = "default_room_history")]
+        limit: usize,
+    },
     RoomMessages {
         room: String,
         #[serde(default)]
         after: i64,
+        #[serde(default = "default_room_history")]
+        limit: usize,
+    },
+    RoomMessagePage {
+        room: String,
+        before: Option<i64>,
         #[serde(default = "default_room_history")]
         limit: usize,
     },
@@ -463,7 +651,9 @@ pub enum Request {
         transcript_path: Option<String>,
     },
     /// From the PreToolUse hook: the live claims covering any of `paths`.
-    RoomGuard { paths: Vec<String> },
+    RoomGuard {
+        paths: Vec<String>,
+    },
     /// A session event from a tool's hook (`crossthreads hook …`), used to
     /// track what each session is doing right now (SPEC §6.2).
     HookEvent {
@@ -479,9 +669,14 @@ pub enum Request {
         kind: Option<String>,
     },
     /// Take a session out of its thread, back to a thread of one.
-    UnlinkSession { id: String },
+    UnlinkSession {
+        id: String,
+    },
     /// Dismiss a suggested link between two sessions, for good.
-    RejectLink { a: String, b: String },
+    RejectLink {
+        a: String,
+        b: String,
+    },
     /// Rename a thread and/or set its status (`active` | `parked` | `done`).
     /// An empty title restores the derived one.
     SetThread {
@@ -551,7 +746,9 @@ pub enum Request {
         brief: bool,
     },
     /// Turn session-start context for agents on or off.
-    SetAgentContext { on: bool },
+    SetAgentContext {
+        on: bool,
+    },
     /// Start a thread from the app: a name, an optional goal, and the folder
     /// (on this computer) the work happens in.
     ThreadCreate {
@@ -559,6 +756,52 @@ pub enum Request {
         #[serde(default)]
         goal: Option<String>,
         cwd: String,
+    },
+    /// Ask the local user to select a project folder.
+    BindProjectFolder {
+        room: String,
+        project: String,
+    },
+    CrewProjectFolder {
+        room: String,
+        project: Option<String>,
+    },
+    ChooseProjectFolder,
+    RoomProviders,
+    RoomProviderModels {
+        provider: String,
+        base_url: Option<String>,
+    },
+    RoomProviderConfigure {
+        provider: String,
+        model: String,
+        base_url: Option<String>,
+        api_key: Option<String>,
+    },
+    RoomProviderTurn {
+        provider: String,
+        room: String,
+        text: String,
+        request_id: String,
+        expected_author: Option<String>,
+        task_id: Option<String>,
+    },
+    /// Check or open one member of an interactive local crew.
+    CrewSession(CrewSessionRequest),
+    StartFactoryRun(FactoryRequest),
+    FactoryVoiceTurn(crate::factory::VoiceTurn),
+    FactoryRuns {
+        room: String,
+        task: Option<String>,
+        id: Option<String>,
+    },
+    ResumeFactoryRun {
+        room: String,
+        id: String,
+    },
+    FactoryCheckouts {
+        room: String,
+        project: String,
     },
     /// Open a terminal on this computer running `tool` (`claude-code` or
     /// `codex`) to continue a thread: resuming its latest session when that
@@ -586,10 +829,30 @@ pub enum Request {
     /// Folders on this computer recent sessions ran in, newest first, for
     /// starting a thread.
     RecentFolders,
+    TaskGitEvidence {
+        project: String,
+        task_id: Option<String>,
+    },
+    GitCheckouts {
+        #[serde(default)]
+        known: Vec<String>,
+    },
+    #[serde(rename = "github_repositories")]
+    GitHubRepositories {
+        page: Option<u32>,
+    },
+    GitClone {
+        url: String,
+        parent: String,
+    },
     /// Turn background thread summaries (by the user's model) on or off.
-    SetAutoStanding { on: bool },
+    SetAutoStanding {
+        on: bool,
+    },
     /// Have the user's model write where a thread on this device stands now.
-    ThreadSummarize { id: String },
+    ThreadSummarize {
+        id: String,
+    },
     /// Show a short code for adding another computer (SPEC §6.8).
     DevicePairStart,
     /// Stop showing the code.
@@ -716,6 +979,84 @@ pub enum Response {
     Version {
         version: String,
     },
+    RoomProviderModels {
+        models: Vec<String>,
+    },
+    RoomProviders {
+        providers: Vec<crate::room_providers::ProviderStatus>,
+    },
+    RoomProviderTurn {
+        room: String,
+        author: String,
+        user_id: i64,
+        reply_id: i64,
+        text: String,
+    },
+    #[serde(rename = "github_repositories")]
+    GitHubRepositories {
+        repositories: Vec<String>,
+    },
+    TaskGitEvidence {
+        evidence: crate::task_git_evidence::Evidence,
+    },
+    ProjectFolder {
+        folder: Option<String>,
+    },
+    CrewSession {
+        project: String,
+        room: String,
+        agent: String,
+        message: String,
+    },
+    FactoryCheckouts {
+        checkouts: Vec<crate::factory::FactoryCheckout>,
+    },
+    FactoryRuns {
+        runs: Vec<crate::factory::FactorySummary>,
+    },
+    FactoryRun {
+        id: String,
+    },
+    WorkspaceTask {
+        task: ct_store::RoomTask,
+    },
+    GrokBotRoom {
+        room: String,
+        enabled: bool,
+        author: String,
+    },
+    LocalSpeechStatus {
+        available: bool,
+    },
+    PocketTtsStatus {
+        available: bool,
+    },
+    PocketTtsAudio {
+        wav: String,
+    },
+    LocalSpeechTranscript {
+        text: String,
+    },
+    GrokBotStatus {
+        url: String,
+        bot: String,
+        author: String,
+        ready: bool,
+        has_token: bool,
+    },
+    GrokBotJob {
+        id: String,
+        room: String,
+        status: String,
+        message: String,
+    },
+    GrokBotSync {
+        id: Option<String>,
+    },
+    ProjectSubagents {
+        agents: Vec<crate::subagents::Agent>,
+    },
+    TaskChanges(crate::rooms::crew::evidence::TaskChanges),
     Pong,
     Status {
         conversations: i64,

@@ -18,7 +18,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { PhoneSettings } from "@/Phone";
 import { cn } from "@/lib/utils";
@@ -118,7 +117,7 @@ export function DevicesPage({ onError, onToast }: { onError: (m: string) => void
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Devices</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Your computers share search, threads and agent rooms, talking directly over your own network. Nothing leaves your devices.
+            Pair your computers to share search, threads and project conversations. Choose which tools and folders stay private.
           </p>
         </div>
         <Button onClick={() => setStep("choose")}>
@@ -305,11 +304,11 @@ export function DevicesPage({ onError, onToast }: { onError: (m: string) => void
 
 function Field({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
   return (
-    <div className="grid gap-1.5">
-      <Label>{label}</Label>
+    <label className="grid gap-1.5">
+      <span className="text-sm font-medium">{label}</span>
       {children}
-      <p className="text-xs text-muted-foreground">{hint}</p>
-    </div>
+      <span className="text-xs text-muted-foreground">{hint}</span>
+    </label>
   );
 }
 
