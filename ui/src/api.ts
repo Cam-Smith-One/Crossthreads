@@ -1145,7 +1145,8 @@ export interface CrewLaunch {
 }
 
 /** Preflight or open a specific member of a project crew on this computer. */
-export const crewProjectFolder = (room:string) => rpc<{folder:string|null}>({op:"crew_project_folder",room});
+export const bindProjectFolder = (room:string,project:string) => rpc<{folder:string}>({op:"bind_project_folder",room,project});
+export const crewProjectFolder = (room:string,project?:string) => rpc<{folder:string|null}>({op:"crew_project_folder",room,project});
 
 export async function chooseProjectFolder(): Promise<string | null> {
   const result = await rpc<{ folder: string | null }>({ op: "choose_project_folder" });
@@ -1158,9 +1159,9 @@ export interface ProjectMember {
   name: string;
 }
 
-export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean) {
+export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean, expectedRoom?: string) {
   return rpc<CrewLaunch>({
-    op: "crew_session", project, tool: member.tool, lead: lead.tool, roster,
+    op: "crew_session", project, expected_room:expectedRoom, tool: member.tool, lead: lead.tool, roster,
     alias: member.alias, lead_alias: lead.alias, goal, run_id: runId, launch,
   });
 }
@@ -1318,7 +1319,7 @@ export function startFactoryRun(request: FactoryBrief) {
   return rpc<{id: string}>({op: "start_factory_run", ...request});
 }
 
-export const openProjectBrowser = (room:string,task?:string,voice?:string) => rpc<{ok:boolean}>({op:"open_project_browser",room,task,voice});
+export const openProjectBrowser = (room:string,task?:string,voice?:string,factory_mic=false) => rpc<{ok:boolean}>({op:"open_project_browser",room,task,voice,factory_mic});
 export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
 export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
 
@@ -1333,7 +1334,7 @@ export interface FactoryRunSummary {
   status:"running"|"stopped"|"finished";
   brief:string;
 }
-export const factoryRuns = (room:string,task?:string) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room,task});
+export const factoryRuns = (room:string,task?:string,id?:string,signal?:AbortSignal) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room,task,id},signal);
 export const resumeFactoryRun = (room:string,id:string) => rpc<{id:string}>({op:"resume_factory_run",room,id});
 
 export interface ProjectSubagent {

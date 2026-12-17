@@ -1,3 +1,7 @@
+export function isRepositoryProject(room: string) {
+  return room.includes("/") || /^(root|path):/.test(room);
+}
+
 export function workspaceLink(room: string, task: string) {
   return "#/rooms/" + encodeURIComponent(room) + "?task=" + encodeURIComponent(task);
 }

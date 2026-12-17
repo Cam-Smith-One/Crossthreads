@@ -567,19 +567,18 @@ function GetStarted({
         </CardContent>
       </Card>
 
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-sm font-semibold">When you want more</h2>
-          <p className="text-[13px] text-muted-foreground">Optional, and you can come back to them any time.</p>
-        </div>
-        <Card className="overflow-hidden shadow-none">
+      <details className="rounded-lg border">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">
+          Optional setup <span className="ml-1 font-normal text-muted-foreground">{optional.filter(step => step.done).length} of {optional.length} complete</span>
+        </summary>
+        <Card className="overflow-hidden rounded-none border-x-0 border-b-0 shadow-none">
           <ol className="divide-y">
             {optional.map((s, i) => (
               <StepRow key={s.id} step={s} n={i + 1} />
             ))}
           </ol>
         </Card>
-      </section>
+      </details>
     </div>
   );
 }

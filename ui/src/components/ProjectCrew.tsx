@@ -1,10 +1,10 @@
 import { AgentMark } from "./AgentMark";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FolderGit2, Headphones, Plus, Radio, Users, X } from "lucide-react";
-import { chooseProjectFolder, crewProjectFolder, crewSession, getRoomMessages, getRooms, recentFolders, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
+import { chooseProjectFolder, crewProjectFolder, crewSession, getRoomMessages, getRooms, gitCheckouts, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
 import { GitProjectPicker, rememberGitCandidate } from "./GitProjectPicker";
 import { friendlyAgentText, projectAgentName, saveProjectAgentNames, useProjectAgentName } from "@/lib/projectAgents";
-import { projectCheckout, rememberCheckout } from "@/lib/workspace";
+import { rememberCheckout } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
@@ -127,12 +127,12 @@ function Receipt({ run }: { run: Run }) {
   </div>;
 }
 
-export function ProjectCrew({ room }: { room?: string } = {}) {
+export function ProjectCrew({ room, newProject = false }: { room?: string; newProject?: boolean } = {}) {
   const storage = room ? STORAGE + ":" + room : STORAGE;
   const [run, setRun] = useState<Run | null>(() => restore(storage));
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"project" | "agents">("project");
-  const [project, setProject] = useState(() => room ? projectCheckout(room) || (room.startsWith("path:") ? room.slice(5) : "") : "");
+  const [project, setProject] = useState("");
   const [teamProject, setTeamProject] = useState("");
   const [goal, setGoal] = useState(DEFAULT_GOAL);
   const [members, setMembers] = useState<ProjectMember[]>(() => [defaultMember("claude-code", []), defaultMember("codex", [])]);
@@ -151,7 +151,7 @@ export function ProjectCrew({ room }: { room?: string } = {}) {
     try { if (next) sessionStorage.setItem(storage, JSON.stringify(next)); else sessionStorage.removeItem(storage); } catch { /* Storage is optional. */ }
   }
   useEffect(() => {
-    if (open && !run) recentFolders().then(setFolders).catch(() => {});
+    if (open && !run) gitCheckouts([]).then(result=>setFolders(result.folders)).catch(() => {});
   }, [open, run]);
 
   useEffect(() => {
@@ -175,16 +175,24 @@ export function ProjectCrew({ room }: { room?: string } = {}) {
     finally { lock.current = false; setBusy(""); }
   }
 
-  function chooseAgents() {
-    const path = project.trim();
-    if (path !== teamProject) {
-      const team = savedTeam(path);
-      setMembers(team?.members ?? (room ? [defaultMember("claude-code", [])] : [defaultMember("claude-code", []), defaultMember("codex", [])]));
-      setLead(team?.lead ?? "claude");
-      setTeamProject(path);
-    }
-    setStep("agents");
+  async function chooseAgents() {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy("Checking repository…");
     setError("");
+    try {
+      const {folder:path} = await crewProjectFolder(room || "", project.trim());
+      if (!path) throw new Error("Choose a local Git checkout.");
+      setProject(path);
+      if (path !== teamProject) {
+        const team = savedTeam(path);
+        setMembers(team?.members ?? (room ? [defaultMember("claude-code", [])] : [defaultMember("claude-code", []), defaultMember("codex", [])]));
+        setLead(team?.lead ?? "claude");
+        setTeamProject(path);
+      }
+      setStep("agents");
+    } catch (e) { setError(String(e).replace(/^Error:\s*/, "")); }
+    finally { lock.current = false; setBusy(""); }
   }
 
   function remove(alias: string) {
@@ -201,7 +209,7 @@ export function ProjectCrew({ room }: { room?: string } = {}) {
     const leader = roster.find(m => m.alias === lead)!;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, "0")).join("");
     setBusy("Checking your agents…");
-    const results = await Promise.allSettled(roster.map(m => crewSession(project.trim(), m, leader, roster, goal.trim(), id, false)));
+    const results = await Promise.allSettled(roster.map(m => crewSession(project.trim(), m, leader, roster, goal.trim(), id, false, room)));
     const rows = results.map((r,i) => ({name:roster[i].name, error:r.status === "rejected" ? String(r.reason).replace(/^Error:\s*/, "") : undefined}));
     setChecks({key:checkKey,rows});
     const receipts = results.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
@@ -235,7 +243,7 @@ export function ProjectCrew({ room }: { room?: string } = {}) {
       for (const member of [...next.members.filter(m => m.alias !== leader.alias), leader]) {
         if (next.opened.includes(member.alias)) continue;
         setBusy("Opening " + member.name + "…");
-        const result = await crewSession(next.project, member, leader, next.members, next.goal, next.id, true);
+        const result = await crewSession(next.project, member, leader, next.members, next.goal, next.id, true, next.room);
         if (result.room !== next.room || result.agent !== address(member, next.id)) throw new Error("The launch returned a different project or participant. Check the agent terminal.");
         next = { ...next, opened: [...next.opened, member.alias] };
         save(next);
@@ -247,12 +255,18 @@ export function ProjectCrew({ room }: { room?: string } = {}) {
   const roomLink = run ? "#/rooms/" + encodeURIComponent(run.room) : "";
   const ready = run && run.opened.length === run.members.length;
   const disabled = !!busy || gitBusy;
-  return <Dialog open={open} onOpenChange={v => { if (!lock.current && !gitBusy) setOpen(v); }}>
-    <DialogTrigger asChild><Button className={room ? undefined : "desk-primary"} variant={room ? "outline" : "default"} size={room ? "sm" : "default"}><Users />{run ? "My project crew" : room ? "Connect agents" : "Connect a project"}</Button></DialogTrigger>
+  return <Dialog open={open} onOpenChange={v => {
+    if (lock.current || gitBusy) return;
+    if (v && newProject && ready) {
+      setRun(null); setProject(""); setTeamProject(""); setStep("project"); setError("");
+    }
+    setOpen(v);
+  }}>
+    <DialogTrigger asChild>{newProject ? <Button size="icon-sm" variant="ghost" aria-label="Connect another project" title="Connect another project"><Plus/></Button> : <Button className={room ? undefined : "desk-primary"} variant={room ? "outline" : "default"} size={room ? "sm" : "default"}><Users />{run ? "My project crew" : room ? "Connect agents" : "Connect a project"}</Button>}</DialogTrigger>
     <DialogContent className="max-h-[88dvh] max-w-xl overflow-y-auto">
       <DialogHeader><DialogTitle>{run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
         <DialogDescription>{run ? "Follow the conversation here. Sign-in and tool approval prompts appear in each agent’s terminal."
-          : step === "project" ? "Choose a Git repository or a folder on this computer." : "Give each agent a name you’ll remember when you talk to it."}</DialogDescription>
+          : step === "project" ? "Choose a local Git checkout or clone a repository. Your agents will work from its root folder." : "Give each agent a name you’ll remember when you talk to it."}</DialogDescription>
       </DialogHeader>
       {run ? <>
         <p className="flex items-center gap-2 text-sm"><FolderGit2 className="size-4 shrink-0" /><span className="break-all">{run.project}</span></p>
@@ -263,7 +277,7 @@ export function ProjectCrew({ room }: { room?: string } = {}) {
         <GitProjectPicker onSelect={setProject} onBusyChange={setGitBusy} disabled={!!busy} />
         <div className="desk-field"><label htmlFor="crew-folder-path">Project folder</label>
           <div className="flex flex-wrap gap-2">
-            <Input id="crew-folder-path" className="min-w-40 flex-1" list="crew-folders" value={project} disabled={disabled} onChange={e => setProject(e.target.value)} placeholder="Path to your local checkout or folder" />
+            <Input id="crew-folder-path" className="min-w-40 flex-1" list="crew-folders" value={project} disabled={disabled} onChange={e => setProject(e.target.value)} placeholder="Path inside your local Git checkout" />
             {/Mac/i.test(navigator.platform) && <Button type="button" variant="outline" disabled={disabled} onClick={browse}><FolderGit2 />Browse…</Button>}
           </div><datalist id="crew-folders">{folders.map(f => <option value={f} key={f} />)}</datalist>
         </div>

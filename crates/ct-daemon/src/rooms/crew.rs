@@ -761,6 +761,9 @@ impl Daemon {
     /// This computer's folder for a room: the room itself when it's a folder,
     /// else the folder of a recent session in that repository.
     pub(crate) fn room_folder(&self, room: &str) -> Option<std::path::PathBuf> {
+        if let Some(root) = self.bound_crew_folder(room) {
+            return Some(root);
+        }
         let p = std::path::Path::new(room);
         if p.is_absolute() && p.is_dir() {
             return Some(p.to_path_buf());

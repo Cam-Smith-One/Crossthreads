@@ -478,6 +478,7 @@ mod tests {
         .is_err());
         assert!(allowed(
             &Request::CrewSession(crate::protocol::CrewSessionRequest {
+                expected_room: None,
                 project: "/example".into(),
                 tool: "codex".into(),
                 lead: "claude-code".into(),
@@ -493,6 +494,7 @@ mod tests {
         )
         .is_err());
         for op in [
+            serde_json::json!({"op":"bind_project_folder","room":"demo","project":"/example"}),
             serde_json::json!({"op":"room_providers"}),
             serde_json::json!({"op":"room_provider_models","provider":"local"}),
             serde_json::json!({"op":"room_provider_configure","provider":"local","model":"test"}),

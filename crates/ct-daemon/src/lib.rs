@@ -611,8 +611,13 @@ impl Daemon {
             Request::GrokBotRoom { room, enabled } => {
                 self.grok_room(&room, enabled).unwrap_or_else(err)
             }
-            Request::OpenProjectBrowser { room, task, voice } => self
-                .open_project_browser(&room, task.as_deref(), voice.as_deref())
+            Request::OpenProjectBrowser {
+                room,
+                task,
+                voice,
+                factory_mic,
+            } => self
+                .open_project_browser(&room, task.as_deref(), voice.as_deref(), factory_mic)
                 .unwrap_or_else(err),
             Request::LocalSpeechStatus => local_speech::status(),
             Request::TranscribeLocalSpeech { wav } => {
@@ -880,29 +885,31 @@ impl Daemon {
                     task_id.as_deref(),
                 )
                 .unwrap_or_else(err),
-            Request::CrewProjectFolder { room } => {
-                let room = crate::rooms::room_id(&room);
-                let folder = self
-                    .room_folder(&room)
-                    .filter(|path| {
-                        path.is_dir()
-                            && path
-                                .to_str()
-                                .is_some_and(|p| crate::rooms::room_id(p) == room)
-                    })
-                    .or_else(|| self.factory_project(&room, "").ok());
-                Response::ProjectFolder {
-                    folder: folder.and_then(|p| p.to_str().map(str::to_owned)),
-                }
-            }
+            Request::BindProjectFolder { room, project } => self
+                .crew_folder_selection(&room, &project, true)
+                .unwrap_or_else(err),
+            Request::CrewProjectFolder {
+                room,
+                project: Some(project),
+            } => self
+                .crew_folder_selection(&room, &project, false)
+                .unwrap_or_else(err),
+            Request::CrewProjectFolder {
+                room,
+                project: None,
+            } => Response::ProjectFolder {
+                folder: self
+                    .bound_crew_folder(&crate::rooms::room_id(&room))
+                    .and_then(|root| root.to_str().map(str::to_owned)),
+            },
             Request::ChooseProjectFolder => launch::choose_project_folder()
                 .map(|folder| Response::ProjectFolder { folder })
                 .unwrap_or_else(err),
             Request::FactoryCheckouts { room, project } => {
                 self.factory_checkouts(&room, &project).unwrap_or_else(err)
             }
-            Request::FactoryRuns { room, task } => self
-                .factory_runs(&room, task.as_deref())
+            Request::FactoryRuns { room, task, id } => self
+                .factory_runs(&room, task.as_deref(), id.as_deref())
                 .unwrap_or_else(err),
             Request::ResumeFactoryRun { room, id } => {
                 self.resume_factory(&room, &id).unwrap_or_else(err)

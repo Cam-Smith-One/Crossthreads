@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {projectRows, findProjectRows} from "../src/lib/projectBrowser.ts";
+import {projectRows, findProjectRows, projectTasks} from "../src/lib/projectBrowser.ts";
 
 test("browse filters use exact project keys, named actors, and correct activity units", () => {
   const room = {room:"abc/widget",label:"Widget",messages:3,last_ts:100,agents:[{name:"codex-0101",seen:101,listening:true}],tasks:[{id:"tk_1",title:"Scope review",status:"doing",owner:"codex-0101",updated:103000}]};
@@ -10,4 +10,16 @@ test("browse filters use exact project keys, named actors, and correct activity 
   assert.deepEqual(findProjectRows(rows,"béa scope").map(r=>r.id),["tk_1"]);
   assert.deepEqual(findProjectRows(rows,"codex desktop").map(r=>r.id),["thread"]);
   assert.equal(rows.find(r=>r.kind==="thread").device,"desktop");
+});
+
+test("project task list prioritizes blockers and launch requests while keeping recent work visible", () => {
+  const tasks = ["done","todo","blocked","doing","cancelled"].map((status,i)=>({
+    id:status, title:status, status, updated:i+1,
+  }));
+  const rows = projectRows({room:"org/widget",agents:[],tasks,asks_here:["todo"],last_ts:0,messages:0},[],s=>s);
+  const ids = filter => projectTasks(rows,filter).map(row=>row.id);
+  assert.deepEqual(ids("All"),["blocked","todo","cancelled","doing","done"]);
+  assert.deepEqual(ids("Active"),["blocked","todo","doing"]);
+  assert.deepEqual(ids("Needs input"),["blocked","todo"]);
+  assert.match(rows.find(row=>row.id==="todo").detail,/Needs permission/);
 });

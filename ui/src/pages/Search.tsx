@@ -36,7 +36,6 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty } from "@/components/ui/empty";
 import { Input, Textarea } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -394,7 +393,7 @@ function FindView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. where did we set up the OAuth refresh retry?"
+              placeholder="Search sessions"
               aria-label="Search your sessions"
               title="Search (press / anywhere)"
               className="h-12 rounded-lg pl-11 pr-32 text-base shadow-sm sm:text-[15px]"
@@ -678,10 +677,10 @@ function FindView({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
-      <div className="[&>*]:w-full">{children}</div>
-    </div>
+    <label className="block space-y-1.5">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="block [&>*]:w-full">{children}</span>
+    </label>
   );
 }
 

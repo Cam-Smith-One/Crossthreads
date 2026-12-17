@@ -2,7 +2,6 @@ import { AgentMark } from "@/components/AgentMark";
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderOpen, GitPullRequest } from "lucide-react";
 import { chooseProjectFolder, factoryCheckouts, startFactoryRun, type FactoryCheckout, type FactoryBrief, type RoomView } from "@/api";
-import { projectCheckout, rememberCheckout } from "@/lib/workspace";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +15,7 @@ type Setup = Pick<FactoryBrief,"project"|"lead"|"worker"|"reviewer">;
 type Attempt = {payload:string; id:string};
 const validName = /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,23}$/u;
 function restore(room:string): Setup {
-  const result = {project:projectCheckout(room) || "", lead:"Claude", worker:"Codex", reviewer:"Béa"};
+  const result = {project:"", lead:"Claude", worker:"Codex", reviewer:"Béa"};
   try {
     const saved = JSON.parse(sessionStorage.getItem("ct-factory-setup:"+room) || "{}");
     for (const field of Object.keys(result) as (keyof Setup)[]) if (typeof saved?.[field]==="string") result[field]=saved[field];
@@ -41,7 +40,7 @@ export function useFactoryRun(room:string, enabled:boolean) {
         if(!active)return;
         const choices=result.checkouts || [];
         setCheckouts(choices);
-        if(!setup.project && choices[0])setSetup(previous=>({...previous,project:choices[0].path}));
+        if(choices.length===1 && choices[0].path!==setup.project)setSetup(previous=>({...previous,project:choices[0].path}));
       } catch(e){if(active)setDiscoveryError(String(e).replace(/^Error:\s*/,""));}
       finally {if(active)setFinding(false);}
     },180);
@@ -67,7 +66,6 @@ export function useFactoryRun(room:string, enabled:boolean) {
     if (!id) throw new Error("Missing run receipt. Retry to check the same request.");
     request.current=null;
     try { sessionStorage.removeItem(key); } catch { /* Optional. */ }
-    if (fields.project) rememberCheckout(room,fields.project);
     setAllowed(false);
     return id;
   }
@@ -92,7 +90,7 @@ export function FactoryFields({room,run,busy}:{room:RoomView;run:ReturnType<type
     <div className="room-factory-base">
       <label>PR destination <select aria-label="Checkout and pull request base" disabled={busy || run.finding} value={run.selected?.path || ""} onChange={e=>change("project",e.target.value)}>
         {!run.selected && <option value="">{run.finding?"Finding eligible checkouts…":run.checkouts.length?"Choose a checkout":"No eligible checkout"}</option>}
-        {run.checkouts.map(c=><option key={c.path} value={c.path}>{c.branch} → {c.base} · {c.path}</option>)}
+        {run.checkouts.map(c=><option key={c.path} value={c.path}>{c.base} · {c.path}</option>)}
       </select></label><button type="button" disabled={run.finding||busy} onClick={run.refresh}>Refresh</button>
     </div>
     {run.discoveryError && <p role="alert">{run.discoveryError}</p>}

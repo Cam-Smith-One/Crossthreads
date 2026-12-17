@@ -264,7 +264,7 @@ impl Daemon {
                 .context("Choose this project's local Git checkout in the composer.")?
         };
         ensure!(project.is_absolute(), "Choose an absolute project path.");
-        let project = PathBuf::from(git(&project, &["rev-parse", "--show-toplevel"])?);
+        let project = crate::git_projects::checkout_root(&project)?;
         ensure!(
             room_id(project.to_str().context("Invalid project path.")?) == room,
             "This checkout belongs to another project."
@@ -299,11 +299,19 @@ impl Daemon {
         self.dispatch_factory(request, false)
     }
 
-    pub(crate) fn factory_runs(&self, room: &str, task: Option<&str>) -> Result<Response> {
+    pub(crate) fn factory_runs(
+        &self,
+        room: &str,
+        task: Option<&str>,
+        id: Option<&str>,
+    ) -> Result<Response> {
         let mut runs = Vec::new();
         let root = run_root()?;
         if root.exists() {
             for entry in fs::read_dir(root)?.flatten() {
+                if id.is_some_and(|id| entry.file_name() != std::ffi::OsStr::new(id)) {
+                    continue;
+                }
                 let path = entry.path();
                 if !entry.file_name().to_string_lossy().starts_with('.') {
                     if let Some(request) = fs::read(path.join("request.json"))

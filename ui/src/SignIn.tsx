@@ -37,6 +37,7 @@ function ticketFromLink(link: string) {
     const value = params.get(key);
     if (value) route.set(key,value);
   }
+  if (params.get("compose")==="factory-mic") route.set("compose","factory-mic");
   return {token, project:room ? "#/rooms/" + encodeURIComponent(room) + (route.size ? "?" + route : "") : ""};
 }
 

@@ -12,6 +12,7 @@ impl Daemon {
         room: &str,
         task: Option<&str>,
         voice: Option<&str>,
+        factory_mic: bool,
     ) -> Result<Response> {
         let http: SocketAddr = self
             .http_addr
@@ -28,6 +29,9 @@ impl Daemon {
         );
         let mut context = url::form_urlencoded::Serializer::new(String::new());
         context.append_pair("room", room);
+        if factory_mic && task.is_none() && voice.is_none() {
+            context.append_pair("compose", "factory-mic");
+        }
         for (key, value) in [("task", task), ("voice", voice)] {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
                 ensure!(value.len() <= 256, "Invalid project destination.");

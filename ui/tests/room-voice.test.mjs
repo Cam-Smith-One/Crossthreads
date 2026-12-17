@@ -20,3 +20,22 @@ test("voice follows the named agent and only plays room-wide or human replies", 
   assert.equal(isVoiceReply({...msg, device:"studio"}, "Architecture Lead", humans), false);
   assert.ok(isVoiceReply({...msg, device:"studio"}, "Architecture Lead@studio", humans));
 });
+
+test("named handoffs unwind to previous agents and explicit spoken returns do not become messages",async()=>{
+  const {handoffRoute,returnVoiceTarget}=await import("../src/lib/roomVoice.ts");
+  const route=["mira","ada","jules"];
+  assert.deepEqual(handoffRoute(route,"ada"),["mira","ada"]);
+  assert.deepEqual(handoffRoute(route,"mira"),["mira"]);
+  assert.deepEqual(handoffRoute(route,"jules"),route);
+  assert.equal(returnVoiceTarget("Please return to the lead.",route),"mira");
+  assert.equal(returnVoiceTarget("Go back!",route),"ada");
+  assert.equal(returnVoiceTarget("Go back through the failing checks",route),null);
+});
+
+test("factory composer entry preserves task and live call destinations", () => {
+  const project = "#/rooms/team%2Frepo?";
+  assert.deepEqual(parseRoomLink(project+"compose=factory"), {room:"team/repo",voice:"",factory:true});
+  assert.deepEqual(parseRoomLink(project+"compose=factory-mic"), {room:"team/repo",voice:"",factoryMic:true});
+  assert.deepEqual(parseRoomLink(project+"compose=factory-mic&task=tk_one"), {room:"team/repo",voice:"",task:"tk_one"});
+  assert.deepEqual(parseRoomLink(project+"compose=factory&voice=Claude"), {room:"team/repo",voice:"Claude"});
+});

@@ -31,6 +31,7 @@ pub struct CrewMember {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CrewSessionRequest {
+    pub expected_room: Option<String>,
     pub project: String,
     pub tool: String,
     pub lead: String,
@@ -505,6 +506,8 @@ pub enum Request {
     },
     LocalSpeechStatus,
     OpenProjectBrowser {
+        #[serde(default)]
+        factory_mic: bool,
         room: String,
         task: Option<String>,
         voice: Option<String>,
@@ -744,8 +747,13 @@ pub enum Request {
         cwd: String,
     },
     /// Ask the local user to select a project folder.
+    BindProjectFolder {
+        room: String,
+        project: String,
+    },
     CrewProjectFolder {
         room: String,
+        project: Option<String>,
     },
     ChooseProjectFolder,
     RoomProviders,
@@ -773,6 +781,7 @@ pub enum Request {
     FactoryRuns {
         room: String,
         task: Option<String>,
+        id: Option<String>,
     },
     ResumeFactoryRun {
         room: String,

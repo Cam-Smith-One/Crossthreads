@@ -92,14 +92,12 @@
 .ct-nav-label { flex: 1; }
 .ct-nav-indicator { position: absolute; right: -3px; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: hsl(var(--success)); }
 .ct-rail-controls { margin-top: 5px; padding-top: 7px; border-top: 1px solid hsl(var(--border)); display: grid; gap: 3px; }
-.ct-project-list { margin: 16px 2px; font-size: 12px; }
-.ct-project-list summary { cursor: pointer; color: hsl(var(--muted-foreground)); margin: 4px 8px 7px; }
-.ct-project-list a { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 7px; }
-.ct-project-list a:hover { background: hsl(var(--muted)); }
+.ct-project-list { margin: 4px 0 8px 18px; border-left: 1px solid hsl(var(--border)); padding-left: 3px; max-height: 32dvh; overflow-y: auto; font-size: 12px; }
+.ct-project-list a { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 7px; border-radius: 6px; }
+.ct-project-list a:hover, .ct-project-list a[aria-current="location"] { background: hsl(var(--muted)); }
+.ct-project-list a[aria-current="location"] { font-weight: 600; }
 .ct-project-list a svg { flex: none; color: hsl(var(--muted-foreground)); }
 .ct-project-list a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct-project-list small { margin-left: auto; color: hsl(var(--warning)); }
-.ct-nav-footer { margin-top: auto; padding: 12px 9px 0; color: hsl(var(--muted-foreground)); font-size: 11px; }
 .ct-workspace .bg-card.rounded-lg { box-shadow: var(--surface-shadow); }
 .ct-page h1, .ct-page h2 { letter-spacing: -.038em; }
 @media (min-width: 768px) {

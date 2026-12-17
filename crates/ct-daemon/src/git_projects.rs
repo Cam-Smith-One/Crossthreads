@@ -9,7 +9,66 @@ use url::Url;
 
 use crate::{Daemon, Response};
 
+pub(crate) fn checkout_root(folder: &Path) -> Result<PathBuf> {
+    ensure!(
+        folder.is_absolute() && folder.is_dir(),
+        "Choose an existing local Git checkout folder."
+    );
+    let folder = fs::canonicalize(folder)?;
+    ensure!(
+        folder.ancestors().any(|dir| dir.join(".git").exists()),
+        "This folder is outside a Git checkout. Choose an existing checkout or clone a repository."
+    );
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&folder)
+        .args(["rev-parse", "--show-toplevel"])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(Stdio::null())
+        .output()
+        .context("Git is required to connect this project.")?;
+    ensure!(
+        output.status.success(),
+        "This folder is outside a Git working tree."
+    );
+    let root = std::str::from_utf8(&output.stdout)?.trim_end_matches(['\n', '\r']);
+    Ok(fs::canonicalize(root)?)
+}
+
 impl Daemon {
+    pub(crate) fn crew_folder_selection(
+        &self,
+        room: &str,
+        project: &str,
+        bind: bool,
+    ) -> Result<Response> {
+        let root = checkout_root(Path::new(project))?;
+        let path = root.to_str().context("Checkout path must be UTF-8.")?;
+        let choosing_new = !bind && room.trim().is_empty();
+        let room = crate::rooms::room_id(room);
+        ensure!(
+            choosing_new || crate::rooms::room_id(path) == room,
+            "This checkout belongs to another project."
+        );
+        if bind {
+            self.write_lock()
+                .meta_set(&format!("crew_folder:{room}"), path)?;
+        }
+        Ok(Response::ProjectFolder {
+            folder: Some(path.into()),
+        })
+    }
+
+    pub(crate) fn bound_crew_folder(&self, room: &str) -> Option<PathBuf> {
+        let path = self
+            .read_lock()
+            .meta_get(&format!("crew_folder:{room}"))
+            .ok()??;
+        let root = checkout_root(Path::new(&path)).ok()?;
+        (root == Path::new(&path) && crate::rooms::room_id(root.to_str()?) == room).then_some(root)
+    }
+
     pub(crate) fn git_checkouts(&self, known: &[String]) -> Result<Response> {
         let folders = self.recent_folder_paths()?;
         let mut seen = HashSet::new();
@@ -19,10 +78,8 @@ impl Daemon {
             .chain(folders.iter())
             .filter(|p| Path::new(p).is_absolute() && Path::new(p).is_dir())
             .filter_map(|folder| {
-                Path::new(folder)
-                    .ancestors()
-                    .find(|dir| dir.join(".git").exists())
-                    .and_then(|dir| fs::canonicalize(dir).ok())
+                checkout_root(Path::new(folder))
+                    .ok()
                     .filter(|dir| seen.insert(dir.clone()))
                     .map(|dir| dir.to_string_lossy().into_owned())
             })
@@ -196,6 +253,63 @@ pub(crate) fn clone_repository(input: &str, parent: &str) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crew_bindings_survive_restart_and_reject_reassigned_or_untracked_folders() {
+        let scratch = tempfile::tempdir().unwrap();
+        let checkout = scratch.path().join("checkout");
+        let nested = checkout.join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(checkout_root(&nested).is_err());
+        let git = |args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(&checkout)
+                .args(args)
+                .status()
+                .unwrap()
+                .success())
+        };
+        git(&["init", "--quiet"]);
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/project.git",
+        ]);
+        let key = "github.com/example/project";
+        let db = scratch.path().join("profile.db");
+        let open = || {
+            Daemon::new(
+                ct_store::Store::open(&db).unwrap(),
+                Box::new(ct_embed::HashEmbedder::default()),
+            )
+        };
+        {
+            let d = open();
+            assert!(d
+                .crew_folder_selection("", nested.to_str().unwrap(), false)
+                .is_ok());
+            assert!(d.bound_crew_folder(key).is_none());
+            assert!(d
+                .crew_folder_selection("github.com/example/other", nested.to_str().unwrap(), true)
+                .is_err());
+            d.crew_folder_selection(key, nested.to_str().unwrap(), true)
+                .unwrap();
+        }
+        let d = open();
+        assert_eq!(
+            d.bound_crew_folder(key),
+            Some(checkout.canonicalize().unwrap())
+        );
+        git(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/example/other.git",
+        ]);
+        assert!(d.bound_crew_folder(key).is_none());
+    }
 
     #[test]
     fn remote_destinations_cannot_select_commands_or_parent_paths() {

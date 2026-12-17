@@ -107,7 +107,7 @@ export function HomePage({
   const groups = useMemo(() => {
     const out = new Map<string, ThreadSummary[]>();
     for (const t of visible.filter((t) => t.live?.state !== "needs_you").slice(0, shown)) {
-      const k = t.repo_label ?? NO_REPO;
+      const k = t.repo_key ?? t.repo_label ?? NO_REPO;
       out.set(k, [...(out.get(k) ?? []), t]);
     }
     return [...out.entries()];
@@ -205,10 +205,13 @@ export function HomePage({
           {!readOnly && " Or start one with New thread."}
         </Empty>
       ) : visible.length === 0 ? (
-        <Empty title={`No ${status === "all" ? "" : status + " "}threads match`} />
+        <Empty title={`No ${status === "all" ? "" : status + " "}threads match`}>
+          <Button variant="outline" size="sm" onClick={() => { setText(""); setTool(""); setStatus("all"); }}>Show all threads</Button>
+        </Empty>
       ) : (
         groups.map(([repo, list]) => (
-          <Section key={repo} icon={<GitBranch className="text-muted-foreground" />} title={repo} count={list.length}>
+          <Section key={repo} icon={<GitBranch className="text-muted-foreground" />} title={list[0].repo_label ?? repo}
+            href={rooms?.some(r => r.room === list[0].repo_key) ? "#/rooms/" + encodeURIComponent(repo) : undefined} count={list.length}>
             {list.map((t) => card(t))}
           </Section>
         ))
@@ -225,12 +228,12 @@ export function HomePage({
   );
 }
 
-function Section({ icon, title, count, children }: { icon: React.ReactNode; title: string; count: number; children: React.ReactNode }) {
+function Section({ icon, title, href, count, children }: { icon: React.ReactNode; title: string; href?: string; count: number; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
       <h2 className="flex items-center gap-2 text-sm font-semibold [&_svg]:h-4 [&_svg]:w-4">
         {icon}
-        {title}
+        {href ? <a className="hover:underline" href={href}>{title}</a> : title}
         <span className="font-normal text-muted-foreground">{count}</span>
       </h2>
       <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">{children}</div>

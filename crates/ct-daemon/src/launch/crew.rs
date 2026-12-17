@@ -320,8 +320,15 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
         Path::new(project).is_absolute(),
         "Choose an absolute project folder."
     );
-    let cwd = validate_cwd(Path::new(project))?;
+    let cwd = validate_cwd(&crate::git_projects::checkout_root(Path::new(project))?)?;
     let room = room_id(path_str(&cwd)?);
+    ensure!(
+        request
+            .expected_room
+            .as_ref()
+            .map_or(true, |expected| *expected == room),
+        "This checkout now belongs to another project. Choose the project again."
+    );
     let routes = routing(request, tool, lead)?;
     let address = |alias: &str| format!("{alias}-{run_id}");
     let me = address(&routes.me);
@@ -457,6 +464,7 @@ impl Daemon {
             )
         };
         if request.launch {
+            self.crew_folder_selection(&room, &project, true)?;
             self.remember_agent_tools(&room, &[(agent.clone(), &request.tool)])?;
         }
         Ok(Response::CrewSession {
@@ -471,6 +479,18 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn checkout() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new("git")
+            .arg("init")
+            .arg("--quiet")
+            .arg(dir.path())
+            .status()
+            .unwrap()
+            .success());
+        dir
+    }
+
     fn legacy(
         project: &str,
         tool: &str,
@@ -480,6 +500,7 @@ mod tests {
         goal: &str,
     ) -> Result<(LaunchPlan, String, String)> {
         super::prepare(&CrewSessionRequest {
+            expected_room: None,
             project: project.into(),
             tool: tool.into(),
             lead: lead.into(),
@@ -494,9 +515,32 @@ mod tests {
     }
 
     #[test]
+    fn launch_resolves_nested_working_folder_and_rejects_wrong_project() {
+        let folder = checkout();
+        let sub = folder.path().join("src");
+        std::fs::create_dir(&sub).unwrap();
+        let mut request: CrewSessionRequest = serde_json::from_value(serde_json::json!({
+            "project": sub, "tool": "codex", "lead": "codex",
+            "run_id": "1234cafe", "launch": true, "goal": "Summarize changes"
+        }))
+        .unwrap();
+        let (plan, room, _) = prepare(&request).unwrap();
+        assert_eq!(plan.cwd, validate_cwd(folder.path()).unwrap());
+        request.expected_room = Some(room);
+        assert!(prepare(&request).is_ok());
+        request.expected_room = Some("github.com/another/repository".into());
+        assert!(prepare(&request).is_err());
+        let plain = tempfile::tempdir().unwrap();
+        request.project = plain.path().display().to_string();
+        request.expected_room = None;
+        assert!(prepare(&request).is_err());
+        assert!(!plain.path().join(".git").exists());
+    }
+
+    #[test]
     fn crew_request_accepts_legacy_and_named_wire_shapes() {
         use crate::protocol::Request;
-        let project = tempfile::tempdir().unwrap();
+        let project = checkout();
         let mut payload = serde_json::json!({
             "op": "crew_session", "project": project.path(), "tool": "codex", "lead": "codex",
             "run_id": "1234cafe", "launch": false, "goal": "Summarize open tasks"
@@ -527,7 +571,7 @@ mod tests {
 
     #[test]
     fn named_rosters_spawn_distinct_instances_and_handle_solo_work() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = checkout();
         let mut req: CrewSessionRequest = serde_json::from_value(serde_json::json!({
             "project": dir.path(), "tool": "codex", "lead": "codex", "run_id": "abc12345",
             "launch": false, "goal": "Review release", "alias": "design", "lead_alias": "design",
@@ -565,7 +609,7 @@ mod tests {
 
     #[test]
     fn both_participants_share_a_room_and_get_distinct_routing_instructions() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = checkout();
         let path = folder.path().join(".");
         let prepare_tool = |tool| {
             legacy(
@@ -602,7 +646,7 @@ mod tests {
 
     #[test]
     fn gemini_can_lead_or_follow_either_partner() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = checkout();
         let project = folder.path().to_str().unwrap();
         for partner in ["claude-code", "codex"] {
             for lead in ["gemini-cli", partner] {
@@ -648,7 +692,7 @@ mod tests {
 
     #[test]
     fn gemini_registration_preserves_project_comments_and_detects_conflicts() {
-        let project = tempfile::tempdir().unwrap();
+        let project = checkout();
         let dir = project.path().join(".gemini");
         let file = dir.join("settings.json");
         register_project_mcp(Tool::Gemini, project.path(), false).unwrap();
@@ -675,7 +719,7 @@ mod tests {
 
     #[test]
     fn grok_joins_either_role_and_keeps_existing_settings() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = checkout();
         let project = dir.path().to_str().unwrap();
         for partner in ["claude-code", "codex", "gemini-cli"] {
             for lead in ["grok-build", partner] {

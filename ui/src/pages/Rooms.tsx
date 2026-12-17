@@ -16,6 +16,7 @@ import { TaskReview } from "@/components/TaskReview";
 import { Button } from "@/components/ui/button";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { reviewAttachment, taskRoomLink } from "@/lib/reviewConversation";
+import { isRepositoryProject } from "@/lib/workspace";
 import { parseRoomLink } from "@/lib/roomVoice";
 import { StoppedFactoryRuns } from "@/components/StoppedFactoryRuns";
 import { RoomComposer } from "@/components/RoomComposer";
@@ -151,7 +152,7 @@ export function RoomsPage({
       if (document.visibilityState !== "visible") return;
       refresh()
         .then((l) => {
-          if (!cancelled && open) setSelected((s) => s ?? l[0]?.room ?? null);
+          if (!cancelled && open) setSelected((s) => s ?? l.find(r=>isRepositoryProject(r.room))?.room ?? l[0]?.room ?? null);
         })
         .catch(() => { if (!cancelled) setRoomsError(true); });
     };
@@ -231,6 +232,7 @@ export function RoomsPage({
             {selected && !current && <option value={selected}>Unavailable project</option>}
             {list.map(r=><option key={r.room} value={r.room}>{r.label}</option>)}
           </select><ChevronDown size={12}/></label>}
+        {list.length > 0 && canManageCrew && <ProjectCrew newProject/>}
       </div>
       <div className="project-utilities">
         {canManageCrew && current && <ProjectCrew key={current.room} room={current.room}/>}
@@ -286,8 +288,8 @@ export function RoomsPage({
                   <p>{!task ? "This task is unavailable in this project." : "This review attachment is unavailable in this tab. Reopen it from the task inspector."}</p>
                   <a className="text-primary underline" href={task ? taskRoomLink(current.room,taskId) : "#/rooms/" + encodeURIComponent(current.room)}>{task ? "Open task conversation" : "Open project conversation"}</a>
                 </div> : canPost ? (
-                  <RoomComposer canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey])} context={context} defaultRecipient={task?.owner || task?.created_by}
-                    requestedVoice={review?.reviewer || roomLink?.voice || ""} room={current} messages={messages} loading={roomFeed.loading}
+                  <RoomComposer onFactoryTaskReady={async id => (await refresh()).some(r => r.room === current.room && r.tasks?.some(t => t.id === id))} canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey,!!roomLink?.factory,!!roomLink?.factoryMic])} context={context} defaultRecipient={task?.owner || task?.created_by}
+                    factoryStart={!!roomLink?.factory && canManageCrew} factoryMic={!!roomLink?.factoryMic && canManageCrew} requestedVoice={review?.reviewer || roomLink?.voice || ""} room={current} messages={messages} loading={roomFeed.loading}
                     onSent={() => { stick.current = true; refreshMessages(); }} onError={onError} />
                 ) : (
                   <p className="flex items-center gap-2 border-t bg-muted/30 px-4 py-3 text-[13px] text-muted-foreground">

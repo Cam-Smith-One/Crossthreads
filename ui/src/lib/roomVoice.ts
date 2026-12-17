@@ -8,7 +8,9 @@ export function parseRoomLink(hash: string) {
     const voice = params.get("voice")?.trim() || "";
     const task = params.get("task")?.trim();
     const review = params.get("review")?.trim();
-    return { room: decodeURIComponent(match[1]), voice, ...(task ? { task } : {}), ...(review ? { review } : {}) };
+    const factory = params.get("compose") === "factory" && !voice && !review && !task;
+    const factoryMic = params.get("compose") === "factory-mic" && !voice && !review && !task;
+    return { room: decodeURIComponent(match[1]), voice, ...(factory ? {factory:true} : {}), ...(factoryMic ? {factoryMic:true} : {}), ...(task ? { task } : {}), ...(review ? { review } : {}) };
   } catch {
     return null;
   }
@@ -23,4 +25,17 @@ export function isVoiceReply(message: RoomMessage, target: string, history: Room
   if (!to || to === "human") return true;
   return history.some(m => m.room === message.room && m.human &&
     [m.author, m.device && m.author + "@" + m.device].some(name => name && name.toLowerCase() === to));
+}
+
+/** Keep the call path acyclic so Back follows the last handoff and the lead stays at the start. */
+export function handoffRoute(route:string[], next:string) {
+  const previous=route.indexOf(next);
+  return previous<0 ? [...route,next] : route.slice(0,previous+1);
+}
+
+export function returnVoiceTarget(text:string,route:string[]) {
+  const phrase=text.trim().replace(/[.!?]+$/,"").toLowerCase();
+  if(/^(?:please )?(?:return|go back|switch back|take me back) to (?:my |the )?lead$/.test(phrase))return route[0] || "";
+  if(/^(?:please )?(?:go back|switch back|go back to the previous agent)$/.test(phrase))return route[route.length-2] || route[0] || "";
+  return null;
 }

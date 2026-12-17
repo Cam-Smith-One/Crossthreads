@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
-  Home as HomeIcon,
+  Activity,
+  FolderGit2,
   Laptop,
   Menu,
   Moon,
@@ -58,7 +59,7 @@ interface Toast {
 }
 
 export function App() {
-  const [page, setPage] = useState<Page>("threads");
+  const [page, setPage] = useState<Page>("rooms");
   const [sub, setSub] = useState<string>("");
   const [status, setStatus] = useState<Status | null>(null);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -81,15 +82,22 @@ export function App() {
     try { return localStorage.getItem("ct-nav-expanded") === "false"; } catch { return false; }
   });
   const [navOpen, setNavOpen] = useState(false);
+  const menuDialog = useRef<HTMLDialogElement>(null);
   const [railHovered, setRailHovered] = useState(false);
   const compactRail = collapsed && !railHovered;
   useEffect(() => {
-    if (!navOpen) return;
-    function dismiss(e: KeyboardEvent) {
-      if (e.key === "Escape") setNavOpen(false);
-    }
-    window.addEventListener("keydown", dismiss);
-    return () => window.removeEventListener("keydown", dismiss);
+    const dialog = menuDialog.current;
+    if (!navOpen || !dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const closeOnDesktop = () => { if (desktop.matches) setNavOpen(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, [navOpen]);
   const [nudgeDismissed, setNudgeDismissed] = useState(() => {
     try {
@@ -144,9 +152,9 @@ export function App() {
   // Follow the address: #/threads, #/search[/ask], #/insights/<tab>, …
   const route = useCallback(() => {
     const [p, s] = window.location.hash.replace(/^#\/?/, "").split("/");
-    let next: Page = PAGES.includes(p as Page) ? (p as Page) : "threads";
+    let next: Page = PAGES.includes(p as Page) ? (p as Page) : "rooms";
     if (next === "settings" && (s === "devices" || s === "phone")) next = "devices";
-    if (phone && (next === "insights" || next === "settings" || next === "devices")) next = "threads";
+    if (phone && (next === "insights" || next === "settings" || next === "devices")) next = "rooms";
     setPage(next);
     setSub(s ?? "");
     setNavOpen(false);
@@ -192,7 +200,7 @@ export function App() {
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || page === "search") return;
-      if (document.querySelector('[role="dialog"]') || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,textarea,select")))) return;
+      if (document.querySelector('dialog[open], [role="dialog"]') || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,textarea,select")))) return;
       e.preventDefault();
       go("search");
     };
@@ -206,9 +214,9 @@ export function App() {
   if (unpaired || window.location.pathname === "/pair") return <PairPhone />;
 
   const nav: [Page, React.ReactNode, string, React.ReactNode?][] = [
-    ["threads", <HomeIcon key="h" />, "Home"],
-    ["rooms", <Users key="r" />, "Projects", roomsListening ? <Dot live /> : null],
-    ["search", <SearchIcon key="s" />, "Search", weeklyUnseen ? <Dot /> : null],
+    ["rooms", <FolderGit2 key="r" />, "Projects", roomsListening ? <Dot live /> : null],
+    ["threads", <Activity key="h" />, "Activity"],
+    ["search", <SearchIcon key="s" />, "Search", null],
     ...(phone
       ? []
       : ([
@@ -218,12 +226,12 @@ export function App() {
   ];
   const active = (p: Page) => page === p || (p === "search" && page === "insights" && sub !== "weekly");
   const themeLabel = theme === "dark" ? "Use light mode" : "Use dark mode";
-  const place = page === "insights" ? "Insights" : nav.find(([p]) => p === page)?.[2] ?? "Home";
+  const place = page === "insights" ? "Insights" : nav.find(([p]) => p === page)?.[2] ?? "Projects";
 
   function sidebar(compact: boolean, drawer = false) {
     const links = [...nav, ...(!phone ? [["insights", <Bell key="weekly" />, "Weekly review", weeklyUnseen && <Dot />] as typeof nav[number]] : [])];
     return <div className="ct-navigation" data-compact={compact}>
-      <a href="#/threads" className="ct-brand" aria-label="Crossthreads home">
+      <a href="#/rooms" onClick={() => drawer && setNavOpen(false)} className="ct-brand" aria-label="Crossthreads projects">
         <img src="/mark.png" alt="" width="31" height="31" />
         {!compact && <span>Crossthreads</span>}
       </a>
@@ -235,9 +243,11 @@ export function App() {
             <span className="ct-nav-icon">{icon}{compact && extra && <i className="ct-nav-indicator" />}</span>
             {!compact && <><span className="ct-nav-label">{label}</span>{extra}</>}
           </a>;
-          return <Tooltip key={p}><TooltipTrigger asChild>{link}</TooltipTrigger>
+          return <div key={p}><Tooltip><TooltipTrigger asChild>{link}</TooltipTrigger>
             {compact && <TooltipContent side="right">{label}</TooltipContent>}
-          </Tooltip>;
+          </Tooltip>
+            {p === "rooms" && !compact && rooms && <ProjectNavigation rooms={rooms} close={() => { if (drawer) setNavOpen(false); }} />}
+          </div>;
         })}
         <div className="ct-rail-controls">
           <button type="button" onClick={toggleTheme} className="ct-nav-item" aria-label={themeLabel} title={themeLabel}>
@@ -249,8 +259,6 @@ export function App() {
           </button>}
         </div>
       </nav>
-      {!compact && page !== "rooms" && rooms && <ProjectNavigation rooms={rooms} close={() => { if (drawer) setNavOpen(false); }} />}
-      {!compact && status && <a className="ct-nav-footer" href={phone ? "#/threads" : "#/settings/index"}>{status.conversations.toLocaleString()} sessions · {status.tools?.length ?? 0} tools</a>}
     </div>;
   }
 
@@ -296,12 +304,12 @@ export function App() {
           onPointerEnter={e => { if (e.pointerType === "mouse") setRailHovered(true); }}
           onPointerLeave={() => setRailHovered(false)}>{sidebar(compactRail)}</aside>
         {navOpen && (
-          <div className="fixed inset-0 z-40 md:hidden" onClick={() => setNavOpen(false)}>
-            <div className="absolute inset-0 bg-black/40" />
+          <dialog ref={menuDialog} aria-label="Navigation menu" onCancel={() => setNavOpen(false)}
+            className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 backdrop:bg-black/40" onClick={() => setNavOpen(false)}>
             <aside id="mobile-navigation" className="absolute inset-y-0 left-0 w-64 overflow-y-auto border-r bg-sidebar" onClick={(e) => e.stopPropagation()}>
               {sidebar(false, true)}
             </aside>
-          </div>
+          </dialog>
         )}
 
         <main className="ct-workspace-main relative min-w-0 flex-1 overflow-y-auto pb-20 md:pb-0">
@@ -379,7 +387,7 @@ export function App() {
         {/* Phone: a bottom tab bar. */}
         <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t bg-background/95 backdrop-blur md:hidden" aria-label="Main">
           {nav.map(([p, icon, label]) => (
-            <a key={p} href={`#/${p}`} className={cn("flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] [&>svg]:h-5 [&>svg]:w-5", active(p) ? "text-primary" : "text-muted-foreground")}>
+            <a key={p} href={`#/${p}`} aria-current={active(p) ? "page" : undefined} className={cn("flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] [&>svg]:h-5 [&>svg]:w-5", active(p) ? "text-primary" : "text-muted-foreground")}>
               {icon}
               {label}
             </a>
@@ -389,6 +397,7 @@ export function App() {
 
       <ThreadSheet
         target={openThread}
+        projects={rooms ?? []}
         threads={threads}
         devices={devices}
         localDevice={localDevice}

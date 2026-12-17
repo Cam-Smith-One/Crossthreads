@@ -141,6 +141,21 @@ def evidence(s, create=False):
     return rpc("task_changes",room=s["room"],id=s["task"],project=s["project"],create=create,open=False)
 
 
+def verify_task_checkout(state, actual):
+    registered = actual.get("worktree")
+    require(registered and actual.get("room") == state["room"]
+            and actual.get("task", {}).get("id") == state["task"]
+            and actual.get("branch") == "ct/" + state["task"]
+            and actual.get("base") == state["start"],
+            "The task checkout no longer matches the selected project, branch or revision.")
+    if state.get("tree"):
+        require(Path(registered).resolve(strict=True) == Path(state["tree"]).resolve(strict=True),
+                "The registered task checkout moved. Check the workspace before resuming.")
+    if state.get("head"):
+        require(actual.get("head") == state["head"],
+                "The task checkout moved after the worker recorded its commit.")
+
+
 def aliases(opts):
     names = [getattr(opts,k).strip().lower() for k in ("lead","worker","reviewer")]
     require(all(1 <= len(n) <= 24 and all(c.isalnum() or c in "-_" for c in n) for n in names),
@@ -166,13 +181,18 @@ def run(opts, path):
     require(not opts.publish_draft or (opts.repo and opts.base),"Choose a GitHub repository and base branch to publish.")
     require(os.environ.get("CROSSTHREADS_LOCAL_KEY_FILE"),"Set the local daemon key file path.")
     fingerprint = hashlib.sha256(json.dumps([str(project),brief,roles,opts.run_id,opts.repo,opts.base,opts.publish_draft]).encode()).hexdigest()
+    preflight = rpc("crew_session",project=str(project),tool="claude-code",lead="claude-code",
+                    partner="codex",run_id=opts.run_id,goal=brief[:1000],launch=False)
+    current_room = preflight["room"]
+    if opts.repo:
+        require(current_room == "github.com/" + opts.repo.lower(),
+                "This checkout no longer belongs to the requested GitHub repository.")
     if path.exists():
         s=load(path)
         require(s["fingerprint"]==fingerprint,"This run ID was already used for a different request.")
+        require(s["room"] == current_room,"The project checkout now belongs to another room.")
     else:
-        preflight = rpc("crew_session",project=str(project),tool="claude-code",lead="claude-code",
-                        partner="codex",run_id=opts.run_id,goal=brief[:1000],launch=False)
-        s={"run":opts.run_id,"project":str(project),"room":preflight["room"],"mcp":str(Path(mcp).resolve()),
+        s={"run":opts.run_id,"project":str(project),"room":current_room,"mcp":str(Path(mcp).resolve()),
            "lead":roles[0],"worker":roles[1],"reviewer":roles[2],"fingerprint":fingerprint,
            "start":initial_head,"publish":opts.publish_draft,"session":str(uuid.uuid4())}
         save(path,s)
@@ -195,8 +215,10 @@ def run(opts, path):
     if not s.get("tree"):
         require(git(project,"rev-parse","HEAD")==s["start"],"The selected checkout moved before task creation.")
         e=evidence(s,True)
-        require(e["branch"]=="ct/"+s["task"] and e["base"]==s["start"],"Task checkout no longer matches the selected revision.")
+        verify_task_checkout(s, e)
         s.update(tree=e["worktree"],base=e["base"]);save(path,s)
+    else:
+        verify_task_checkout(s, evidence(s))
     if not s.get("head"):
         progress(s,"working",f"{s['worker']} is implementing the brief in its own Git checkout.")
         client(path,"worker","Read crossthreads_room_wait for the assigned task. Implement only its explicit scope in this checkout. Use the shell to inspect files and run applicable local checks. Do not make a git commit yourself, push, publish or access unrelated files. When verified, use commit_task to commit and report what changed and which checks passed. If you cannot finish, leave the task open.",s["tree"])
