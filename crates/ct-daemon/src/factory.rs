@@ -1,4 +1,7 @@
 //! Start a user-authorized factory run from the local project composer.
+mod voice;
+pub use voice::VoiceTurn;
+
 use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -119,6 +122,10 @@ fn install_runner(dir: &Path) -> Result<()> {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FactorySummary {
+    #[serde(default)]
+    voice_handoff: bool,
+    voice_phase: Option<String>,
+    voice_until: Option<i64>,
     id: String,
     task: Option<String>,
     status: String,
@@ -214,6 +221,11 @@ fn summarize(dir: &Path, request: &FactoryRequest) -> FactorySummary {
         }
     };
     FactorySummary {
+        voice_handoff: request.voice_handoff,
+        voice_phase: state["voice_phase"].as_str().map(str::to_owned),
+        voice_until: state["voice_until"]
+            .as_i64()
+            .or_else(|| state["voice_until"].as_f64().map(|n| n as i64)),
         id: dir
             .file_name()
             .unwrap_or_default()
@@ -351,9 +363,7 @@ impl Daemon {
         self.dispatch_factory(request, true)
     }
 
-    fn dispatch_factory(&self, request: FactoryRequest, resume: bool) -> Result<Response> {
-        let _launch = LAUNCH.lock().unwrap_or_else(|e| e.into_inner());
-        validate(&request)?;
+    fn factory_connection(&self) -> Result<(PathBuf, std::net::SocketAddr)> {
         let key = fs::canonicalize(local_auth::key_path())
             .context("This run needs a local desktop sign-in.")?;
         let addr = self
@@ -369,6 +379,13 @@ impl Daemon {
                         .is_ok_and(|v| local_auth::same(v.trim(), expected))),
             "Start the factory from your local authenticated desktop."
         );
+        Ok((key, *addr))
+    }
+
+    fn dispatch_factory(&self, request: FactoryRequest, resume: bool) -> Result<Response> {
+        let _launch = LAUNCH.lock().unwrap_or_else(|e| e.into_inner());
+        validate(&request)?;
+        let (key, addr) = self.factory_connection()?;
         let room = room_id(&request.room);
         let id = format!("{:x}", Sha256::digest(request.request_id.as_bytes()))[..24].to_owned();
         let runs = key
@@ -463,6 +480,7 @@ impl Daemon {
                 .arg("--expected-head")
                 .arg(head)
                 .arg("--publish-draft")
+                .args(request.voice_handoff.then_some("--voice-handoff"))
                 .current_dir(&run)
                 .env("CROSSTHREADS_ADDR", addr.to_string())
                 .env("CROSSTHREADS_LOCAL_KEY_FILE", &key)

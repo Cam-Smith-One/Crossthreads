@@ -914,6 +914,7 @@ impl Daemon {
             Request::ResumeFactoryRun { room, id } => {
                 self.resume_factory(&room, &id).unwrap_or_else(err)
             }
+            Request::FactoryVoiceTurn(turn) => self.factory_voice_turn(turn).unwrap_or_else(err),
             Request::StartFactoryRun(request) => self.start_factory(request).unwrap_or_else(err),
             Request::CrewSession(request) => self.crew_session(&request).unwrap_or_else(err),
             Request::ThreadContinue {

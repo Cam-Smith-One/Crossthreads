@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowRight, AudioLines, BookOpen, Check, Copy, FolderGit2, Radio, Send } from "lucide-react";
+import { ArrowRight, AudioLines, BookOpen, Check, Copy, FolderGit2, Radio, Send, GitPullRequest } from "lucide-react";
 import { postToRoom, type RoomView } from "@/api";
 import { useProjectAgentName } from "@/lib/projectAgents";
 import { Button } from "@/components/ui/button";
@@ -145,7 +145,7 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
         <DialogDescription>Start with one local agent or add a second agent to try a handoff.</DialogDescription></DialogHeader>
         <ol className="list-decimal space-y-3 pl-5 text-sm">
           <li><strong>Prepare your agents.</strong> Install the command-line apps you want to use. Open each once in a terminal and sign in with your account.</li>
-          <li><strong>Connect a project.</strong> Choose the local folder from Home, name your agents and pick a lead. Use <strong>Check agents</strong> to verify the folder and CLIs before opening any terminals.</li>
+          <li><strong>Connect a project.</strong> Choose the repository’s local checkout from Projects, name your agents and pick a lead. Use <strong>Check agents</strong> to verify the folder and CLIs before opening any terminals.</li>
           <li><strong>Start project.</strong> Try the suggested README assignment. Approve any sign-in or tool prompts in the terminals and keep them open while the crew works.</li>
           <li><strong>Open Projects.</strong> Choose your project to see its conversation and task workspaces. Open a task to inspect its changes or ask a reviewer. Use the voice picker to talk directly to an agent.</li>
         </ol>
@@ -153,7 +153,7 @@ export function AgentDesk({ rooms, canPost, canLaunch, onError }: { canLaunch: b
       </DialogContent>
     </Dialog>
       <Dialog>
-        <DialogTrigger asChild><Button variant="link" size="sm">Software factory update</Button></DialogTrigger>
+        <DialogTrigger asChild><Button variant="link" size="sm"><GitPullRequest/>Software factory update</Button></DialogTrigger>
         <DialogContent>
           <DialogHeader><DialogTitle>Software factory update</DialogTitle>
             <DialogDescription>Follow a change from its first brief to the reviewed commit.</DialogDescription>

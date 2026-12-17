@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 // A project or task switch can remount this control while the daemon is resuming the same run.
 const pending = new Map<string,Promise<{id:string}>>();
 
-export function StoppedFactoryRuns({room,task,onResumed}:{room:string;task?:string;onResumed:()=>void}) {
+export function StoppedFactoryRuns({room,task,onTaskRun,onResumed}:{room:string;task?:string;onTaskRun:(run?:FactoryRunSummary)=>void;onResumed:()=>void}) {
   const [runs,setRuns]=useState<FactoryRunSummary[]>([]);
   const [chosen,setChosen]=useState("");
   const [busy,setBusy]=useState("");
@@ -27,15 +27,16 @@ export function StoppedFactoryRuns({room,task,onResumed}:{room:string;task?:stri
         const result=await factoryRuns(room,task || undefined);
         if(mounted.current && version.current===started){
           setRuns(result.runs || []);
+          onTaskRun(task ? result.runs?.find(r=>r.task===task) : undefined);
         }
-      } catch { /* A transient daemon restart is retried on the next tick. */ }
+      } catch { if(mounted.current && version.current===started)onTaskRun(undefined); }
       finally {checking=false;}
     };
     void check();
-    const timer=window.setInterval(check,8000);
+    const timer=window.setInterval(check,task ? 3000 : 8000);
     document.addEventListener("visibilitychange",check);
     return ()=>{mounted.current=false;version.current++;window.clearInterval(timer);document.removeEventListener("visibilitychange",check);};
-  },[room,task]);
+  },[room,task,onTaskRun]);
   const stopped=runs.filter(r=>r.status==="stopped" && (!task || r.task===task));
   const run=stopped.find(r=>r.id===chosen) || stopped[0];
   const current=task ? runs.find(r=>r.task===task) : undefined;

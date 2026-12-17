@@ -24,6 +24,7 @@ function restore(room:string): Setup {
 }
 export function useFactoryRun(room:string, enabled:boolean) {
   const [setup,setSetup] = useState(()=>restore(room));
+  const [voiceHandoff,setVoiceHandoff]=useState(false);
   const [allowed,setAllowed] = useState(false);
   const [checkouts,setCheckouts]=useState<FactoryCheckout[]>([]);
   const [finding,setFinding]=useState(false);
@@ -56,7 +57,7 @@ export function useFactoryRun(room:string, enabled:boolean) {
   }
   async function submit(brief:string) {
     if (!allowed || finding || !selected || issue || !brief.trim() || new TextEncoder().encode(brief.trim()).length>8000) throw new Error(issue || "Review the brief and authorize checks and a draft pull request.");
-    const fields={room,project:selected.path,expected_base:selected.base,expected_head:selected.head,brief:brief.trim(),lead:names[0],worker:names[1],reviewer:names[2]};
+    const fields={room,voice_handoff:voiceHandoff,project:selected.path,expected_base:selected.base,expected_head:selected.head,brief:brief.trim(),lead:names[0],worker:names[1],reviewer:names[2]};
     const key="ct-factory-attempt:"+room;
     const payload=JSON.stringify(fields);
     if (!request.current) try { request.current=JSON.parse(sessionStorage.getItem(key) || "null"); } catch { /* Optional. */ }
@@ -69,7 +70,7 @@ export function useFactoryRun(room:string, enabled:boolean) {
     setAllowed(false);
     return id;
   }
-  return {setup,change,allowed,setAllowed,issue,submit,selected,checkouts,finding,discoveryError,refresh:()=>setRefreshIndex(i=>i+1)};
+  return {setup,change,allowed,setAllowed,voiceHandoff,setVoiceHandoff,issue,submit,selected,checkouts,finding,discoveryError,refresh:()=>setRefreshIndex(i=>i+1)};
 }
 export function FactoryFields({room,run,busy}:{room:RoomView;run:ReturnType<typeof useFactoryRun>;busy:boolean}) {
   const list=useId(), label=useProjectAgentName(room.room);
@@ -103,6 +104,8 @@ export function FactoryFields({room,run,busy}:{room:RoomView;run:ReturnType<type
       <p>New Claude and Codex sessions use these names. A second Claude session reviews the exact commit.</p>
     </fieldset>}
     {run.issue && <p role="alert">{run.issue}</p>}{error && <p role="alert">{error}</p>}
+    <label className="room-factory-consent"><input type="checkbox" disabled={busy} checked={run.voiceHandoff} onChange={e=>{run.setVoiceHandoff(e.target.checked);run.setAllowed(false);}}/>
+      <span><strong>Talk with {setup.worker || "Codex"} before review</strong><small>When the implementation is ready, ask the worker questions by text or dictation, then return to {setup.lead || "Claude"}.</small></span></label>
     <label className="room-factory-consent"><input type="checkbox" disabled={busy || run.finding || !run.selected} checked={run.allowed} onChange={e=>run.setAllowed(e.target.checked)}/>
       <span><strong>Allow project checks and a draft pull request</strong><small>After approval, run checks, push the reviewed branch and open its draft PR.</small></span></label>
   </div>;

@@ -24,3 +24,11 @@ On the signed-in local daemon, desktop and mobile Chrome opened the project, fil
 - Watch a first-time user dictate a real brief, confirm the destination branch and follow publication. The previously completed PR and the microphone launch check cover different runs.
 - Try the task list on a project with dozens of concurrent tasks. The current live project had two completed entries. Grouping by real blockers and filtering by active work should be evaluated at that larger scale.
 - Check recognition of user-chosen agent names with the user's microphone, accent and speech service. Visible handover buttons provide a second way to select the recipient.
+
+## Follow-up verification on December 17, 2026
+
+Tested 15 signed-in Chrome routes at 390, 1079 and 1440 CSS pixels in both themes. The routes covered project chat, a task, the factory microphone composer, Activity, both Search modes, Devices, all four Settings tabs and all four Insights tabs. Each route rendered content. The final run detected zero page exceptions and zero horizontal overflow across those 90 combinations. These are layout and navigation checks. They do not exercise every control on every page.
+
+The Agent desk help links ran together because both buttons had zero horizontal padding and their container provided no gap. They now wrap with space between them and distinct icons. Both dialogs opened, closed with Escape and restored focus to their trigger. On mobile, the Themes cards grew wider than the viewport when session titles were long. The cards now fit the column and truncate long sample titles.
+
+A separate local Git acceptance run used the signed-in Claude Code lead, the implementing Codex session and an independent Claude Code reviewer. A test harness supplied a checkout-specific question as text, verified Codex's answer, and handed it back. Claude resumed its original session before Béa approved commit `f28cbbb14ae1`. This run ended at review. Draft publication was verified on an earlier project run. The user's microphone, a full new voice-originated PR, physical phone pairing and assistive-technology use remain unverified in this pass.

@@ -46,6 +46,9 @@ pub struct CrewSessionRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FactoryRequest {
+    // Omit an unset option to preserve request identity for older saved runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_handoff: bool,
     pub expected_head: Option<String>,
     pub expected_base: Option<String>,
     pub room: String,
@@ -778,6 +781,7 @@ pub enum Request {
     /// Check or open one member of an interactive local crew.
     CrewSession(CrewSessionRequest),
     StartFactoryRun(FactoryRequest),
+    FactoryVoiceTurn(crate::factory::VoiceTurn),
     FactoryRuns {
         room: String,
         task: Option<String>,

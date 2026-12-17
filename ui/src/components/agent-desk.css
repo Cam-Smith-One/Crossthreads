@@ -203,5 +203,5 @@
   .desk-actions > :is(button,a) { gap: 5px; font-size: 12px; }
 }
 
-.desk-help { padding: 0 var(--desk-edge) 12px; margin-top: -10px; }
+.desk-help { display:flex; align-items:center; flex-wrap:wrap; gap:4px 20px; padding:0 var(--desk-edge) 16px; margin-top:-8px; }
 .desk-help button { padding-inline: 0; color: var(--desk-muted); }

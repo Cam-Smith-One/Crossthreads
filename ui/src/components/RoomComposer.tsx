@@ -2,12 +2,13 @@ import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
 import { ArrowLeft, ArrowUp, Bookmark, ChevronDown, Code2, Headphones, ListTodo, Mic, Paperclip, Pencil, Phone, PhoneOff, Settings2, Square, Target, Trash2, Users, Volume2, Workflow } from "lucide-react";
 import { followFactoryTask } from "@/lib/followFactoryTask";
+import { workerConsultationOpen, consultationAction } from "@/lib/factoryConversation";
 import { FactoryFields, useFactoryRun } from "./FactoryBrief";
 import { PromptBox, PromptBoxActionsMenu } from "./PromptBox";
 import { appendTranscript, autoGrowTextarea, isModifierSubmitKeyEvent, isNonImeKey } from "@/lib/bbComposer";
 import { useGrokBot } from "./GrokBot";
 import { captureLocalSpeech, localSpeechSeconds } from "@/lib/localSpeech";
-import { factoryRuns, openProjectBrowser, localSpeechStatus, transcribeLocalSpeech, createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
+import { factoryVoiceTurn, type FactoryRunSummary, factoryRuns, openProjectBrowser, localSpeechStatus, transcribeLocalSpeech, createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { ModelParticipant, PROVIDERS } from "./ModelParticipant";
 import { contextText, taskRoomLink, type ConversationContext } from "@/lib/reviewConversation";
 import { handoffRoute, isVoiceReply, returnVoiceTarget } from "@/lib/roomVoice";
@@ -44,7 +45,8 @@ function readDrafts(key: string): { target: string; texts: Record<string, string
   return { target: "", texts: {} };
 }
 
-export function RoomComposer({ factoryStart=false, factoryMic=false, context, defaultRecipient = "", canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError, onFactoryTaskReady }: {
+export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, context, defaultRecipient = "", canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError, onFactoryTaskReady }: {
+  taskRun?:FactoryRunSummary;
   factoryStart?: boolean;
   factoryMic?: boolean;
   context?: ConversationContext;
@@ -61,6 +63,14 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
   const label = useProjectAgentName(room.room);
   const [mode,setMode] = React.useState<"chat"|"factory">(factoryMic || factoryStart ? "factory" : "chat");
   const factoryMode = mode === "factory" && canUseModels;
+  const [consultId,setConsultId]=React.useState("");
+  const [returnSent,setReturnSent]=React.useState("");
+  const consultation=Boolean(consultId) && !factoryMode;
+  const [speechActors,setSpeechActors]=React.useState<string[]>([]);
+  const consultRequest=React.useRef<{payload:string;id:string}|null>(null);
+  const consultOpen=workerConsultationOpen(taskRun) && taskRun?.id!==returnSent;
+  const workerName=taskRun?.record && label(taskRun.record.worker);
+  const leadName=taskRun?.record && label(taskRun.record.lead);
   const factory = useFactoryRun(room.room,factoryMode);
   const [mention,setMention] = React.useState<{from:number;to:number;query:string}|null>(null);
   const [choice,setChoice] = React.useState(0);
@@ -183,7 +193,34 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
   const available = people.filter(agent => agent.listening);
   const assignedTasks = (room.tasks ?? []).filter(t => (t.status === "todo" || t.status === "doing") && readyModels.some(m => m.author === t.owner));
 
+  async function sendConsultation(action:"ask"|"return",text:string) {
+    if(!canUseModels || !context || !taskRun || (consultId && consultId!==taskRun.id) || taskRun.task!==context.taskId || !workerConsultationOpen(taskRun) || taskRun.id===returnSent)
+      throw new Error("The worker consultation is closed. Your draft is saved here.");
+    if(new TextEncoder().encode(text).length>4000)throw new Error("Shorten this turn to 4,000 UTF-8 bytes.");
+    const payload=JSON.stringify([action,text]);
+    const key="ct-consult-turn:"+taskRun.id;
+    if(!consultRequest.current)try{consultRequest.current=JSON.parse(sessionStorage.getItem(key) || "null");}catch{/* Optional storage. */}
+    if(consultRequest.current?.payload!==payload)consultRequest.current={payload,id:crypto.randomUUID()};
+    try{sessionStorage.setItem(key,JSON.stringify(consultRequest.current));}catch{/* Keep the retry in memory. */}
+    const receipt=await factoryVoiceTurn(room.room,taskRun.id,context.taskId,action,text,consultRequest.current.id);
+    if(receipt.id!==taskRun.id)throw new Error("The consultation receipt did not match this run.");
+    consultRequest.current=null;
+    try{sessionStorage.removeItem(key);}catch{/* Optional storage. */}
+    if(action==="return")setReturnSent(taskRun.id);
+    setNotice(action==="return" ? "Return requested. Waiting for "+leadName+" in this task." : "Question sent to "+workerName+". The answer will appear in this task.");
+  }
+  async function returnToFactoryLead() {
+    if(submitLock.current || recording)return;
+    submitLock.current=true;setSending(true);
+    try{await sendConsultation("return",consultation ? draft.trim() : "");if(consultation)setDraft("");onSent();}
+    catch(error){onError(String(error));}
+    finally{submitLock.current=false;setSending(false);}
+  }
   async function post(message: string, to: string, taskId?: string) {
+    if(canUseModels && !context?.review && !taskId && taskRun?.voice_handoff && to===taskRun.record?.worker){
+      await sendConsultation("ask",message);
+      return "Question sent to "+workerName+". The answer will appear in this task.";
+    }
     if (context?.review && !to) throw new Error("Choose a reviewer before sending.");
     const text = context && !taskId ? message + "\n\n" + contextText(context) : message;
     const limit = to.startsWith("provider/") ? 16 * 1024 : 32 * 1024;
@@ -274,12 +311,12 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
     for (const message of messages) {
       if (message.room !== room.room || message.id <= cursor.current) continue;
       cursor.current = message.id;
-      const audible = inCall ? isVoiceReply(message, target, messages) : !message.human && (!target || message.author === target);
+      const audible = speechActors.length && readAloud ? speechActors.some(alias=>isVoiceReply(message,alias,messages)) : inCall ? isVoiceReply(message, target, messages) : !message.human && (!target || message.author === target);
       if (audible) {
         window.speechSynthesis.speak(new SpeechSynthesisUtterance(label(message.device ? message.author + "@" + message.device : message.author) + ". " + spokenAgentText(message.text, label)));
       }
     }
-  }, [inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
+  }, [speechActors,inCall, readAloud, loading, messages, room.room, room.agents, target, recording, label]);
 
   function speechFailure(reason:string) {
     reviewedVoice.current=null;
@@ -460,7 +497,8 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
           return true;
         }, () => setNotice("Factory run finished or stopped before assigning a task."));
         setFactoryError("");setMode("chat");
-      } else await post(draft.trim(), target);
+      } else if(consultation){await sendConsultation(consultationAction(draft),draft.trim());}
+      else await post(draft.trim(), target);
       setDraft("");
       onSent();
       if (live.current && document.activeElement === document.body) input.current?.focus();
@@ -475,8 +513,8 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
     if(localCapture.current)discardLocal();
     if(mic.current){window.clearTimeout(speechStartTimer.current);mic.current.onend=mic.current.onresult=mic.current.onerror=null;mic.current.abort();mic.current=null;setRecording(false);setInterim("");}
     try {
-      await openProjectBrowser(room.room,factoryMode ? undefined : context?.taskId,factoryMode ? undefined : (inCall ? target : requestedVoice || target) || undefined,factoryMode);
-      setNotice(factoryMode ? "Opened the factory composer in your browser. Select Start dictation there. Your current draft stays here." : "Opened this project in your system browser. Allow microphone access there. Your current draft stays here.");
+      await openProjectBrowser(room.room,factoryMode ? undefined : context?.taskId,factoryMode || consultation ? undefined : (inCall ? target : requestedVoice || target) || undefined,factoryMode);
+      setNotice(consultation ? "Opened this task in your browser. Select Ask "+workerName+" to continue there. Your draft stays here." : factoryMode ? "Opened the factory composer in your browser. Select Start dictation there. Your current draft stays here." : "Opened this project in your system browser. Allow microphone access there. Your current draft stays here.");
     } catch(e) {setNotice(String(e).replace(/^Error:\s*/,""));}
     finally {setOpeningBrowser(false);}
   }
@@ -494,6 +532,19 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
     setVoiceOptions(false);
     (panel === "voice" ? voiceButton : optionsButton).current?.focus();
   }}>
+    {canUseModels && !context?.review && !factoryMode && !inCall && (taskRun?.voice_handoff || consultation) && <section className="room-composer-panel space-y-1" aria-label="Factory worker consultation">
+      <strong className="text-sm"><AgentMark tech="codex"/> {workerName || "Worker"} consultation</strong>
+      <p className="text-xs text-muted-foreground">{consultOpen ? "Review is paused. Ask about this implementation until "+new Date(taskRun!.voice_until!*1000).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"})+" or return to "+leadName+" now." :
+        taskRun?.voice_phase==="returning" || (taskRun?.voice_phase==="worker" && returnSent===taskRun.id) ? "Returning the conversation to "+leadName+"." :
+        taskRun?.status==="running" && (!taskRun.voice_phase || taskRun.voice_phase==="waiting_worker") ? "The worker is implementing the brief. Questions open here before review." :
+        taskRun ? "The worker consultation has closed. Follow the task conversation for the lead’s response and review." : "Checking consultation availability…"}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {consultOpen && !consultation && <Button type="button" size="sm" disabled={sending || recording} onClick={()=>{setConsultId(taskRun!.id);changeRoute([taskRun!.record!.worker]);setPanel(null);setMention(null);input.current?.focus();}}>Ask {workerName}</Button>}
+        {consultOpen && <Button type="button" size="sm" variant="outline" disabled={sending || recording} onClick={returnToFactoryLead}><ArrowLeft/>{consultation && draft.trim() ? "Send note and return to " : "Return to "}{leadName}</Button>}
+        {consultation && !!taskRun?.record && "speechSynthesis" in window && <Button type="button" size="sm" variant="ghost" aria-pressed={readAloud} onClick={()=>{cursor.current=latestId;setSpeechActors([taskRun.record!.worker,taskRun.record!.lead]);setReadAloud(!readAloud);}}><Volume2/>Read replies aloud</Button>}
+        {consultation && <Button type="button" size="sm" variant="ghost" disabled={sending || recording} onClick={()=>{setConsultId("");setSpeechActors([]);setReadAloud(false);changeRoute([""]);}}>Project chat</Button>}
+      </div>
+    </section>}
     {context?.review && !factoryMode && <div className="room-review-attachment">
       <details>
         <summary><Paperclip size={13}/> {context.review.comment ? "Review comment attached" : context.review.diff ? "Diff excerpt attached" : "Review context attached"}</summary>
@@ -583,8 +634,8 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
       </div>}
       <Textarea autoFocus={factoryStart} ref={input} value={draft} readOnly={sending} onChange={e=>{
         const text=e.target.value, end=e.target.selectionStart;setDraft(text);setFactoryError("");
-        const query=!factoryMode && /(?:^|\s)@([^@\s]*)$/.exec(text.slice(0,end));setChoice(0);setMention(query?{from:end-query[1].length-1,to:end,query:query[1]}:null);
-      }} rows={1} placeholder={factoryMode ? "Give Claude a factory brief…" : target ? "Message " + label(target) + "…" : "Message your team…  @ to choose an agent"}
+        const query=!consultation && !factoryMode && /(?:^|\s)@([^@\s]*)$/.exec(text.slice(0,end));setChoice(0);setMention(query?{from:end-query[1].length-1,to:end,query:query[1]}:null);
+      }} rows={1} placeholder={consultation ? "Ask "+(workerName || "the worker")+" about this implementation…" : factoryMode ? "Give Claude a factory brief…" : target ? "Message " + label(target) + "…" : "Message your team…  @ to choose an agent"}
         aria-label="Message" aria-controls={mention?panelId+"-mentions":undefined} className="room-composer-input" onKeyDown={e=>{
           if (mention && mentions.length && !e.nativeEvent.isComposing) {
             if(e.key==="ArrowDown" || e.key==="ArrowUp"){e.preventDefault();setChoice((choice+mentions.length+(e.key==="ArrowDown"?1:-1))%mentions.length);return;}
@@ -606,23 +657,23 @@ export function RoomComposer({ factoryStart=false, factoryMic=false, context, de
         {label:"Save draft for later",icon:Bookmark,disabled:!draft.trim()||!!parked,run:()=>{park({text:draft,to:target,mode});setDraft("");}},
         {label:"Message options",icon:Settings2,run:()=>setPanel(panel==="options"?null:"options")},
       ]}/>
-      {canUseModels && !inCall && <Button type="button" size="sm" variant={factoryMode ? "secondary" : "ghost"}
+      {canUseModels && !inCall && !consultation && <Button type="button" size="sm" variant={factoryMode ? "secondary" : "ghost"}
         aria-pressed={factoryMode} disabled={sending || recording} onClick={()=>changeMode(factoryMode ? "chat" : "factory")}>
         <Workflow/>{factoryMode ? "Back to chat" : "Factory run"}
       </Button>}
-      {!inCall && !factoryMode && <label className="room-composer-address" title="Choose recipient">{target ? <AgentMark agent={target}/> : <Users/>}<span className="room-composer-recipient">{target ? label(target) : context?.review ? "Reviewer" : "Team"}</span><ChevronDown/>
+      {!consultation && !inCall && !factoryMode && <label className="room-composer-address" title="Choose recipient">{target ? <AgentMark agent={target}/> : <Users/>}<span className="room-composer-recipient">{target ? label(target) : context?.review ? "Reviewer" : "Team"}</span><ChevronDown/>
         <NativeSelect aria-label="Address next message to" value={target} disabled={sending||recording} onChange={e=>{setMention(null);changeRoute([...route,e.target.value]);input.current?.focus();}}>
         {!context?.review ? <option value="">Everyone in the project</option> : !target && <option value="" disabled>Choose reviewer</option>}
         {target && !people.some(a=>a.name===target) && <option value={target}>{label(target)} · away</option>}
         {people.map(a=><option value={a.name} key={a.name}>{a.label} · {a.status}</option>)}</NativeSelect></label>}
-      {!inCall && !factoryMode && route.length>1 && <Button type="button" variant="ghost" size="icon-sm" aria-label={"Back to "+(label(route[route.length-2])||"everyone")} onClick={()=>changeRoute(route.slice(0,-1))}><ArrowLeft/></Button>}
+      {!consultation && !inCall && !factoryMode && route.length>1 && <Button type="button" variant="ghost" size="icon-sm" aria-label={"Back to "+(label(route[route.length-2])||"everyone")} onClick={()=>changeRoute(route.slice(0,-1))}><ArrowLeft/></Button>}
       <span className="room-composer-spacer"/>
-      {!inCall && <Button type="button" size="icon-sm" variant={recording?"secondary":"ghost"} aria-label={recording?"Finish dictation":"Dictate brief"} title={recording?"Finish dictation":"Dictate into this message"}
+      {!inCall && <Button type="button" size="icon-sm" variant={recording?"secondary":"ghost"} aria-label={recording?"Finish dictation":consultation?"Dictate worker question":"Dictate brief"} title={recording?"Finish dictation":"Dictate into this message"}
         disabled={sending || localPhase==="requesting" || localPhase==="transcribing"} onClick={()=>{if(recording || (canDictate && reviewedVoice.current===engine))dictate();else setVoiceOptions(!voiceOptions);}}>{recording?<Square/>:<Mic/>}</Button>}
-      {!factoryMode && !inCall && !recording && <Button ref={voiceButton} type="button" size="icon-sm" variant="ghost" aria-label="Voice call" title="Voice call" disabled={sending} aria-expanded={panel==="voice"}
+      {!consultation && !factoryMode && !inCall && !recording && <Button ref={voiceButton} type="button" size="icon-sm" variant="ghost" aria-label="Voice call" title="Voice call" disabled={sending} aria-expanded={panel==="voice"}
         onClick={()=>{setVoiceOptions(false);setPanel(panel==="voice"?null:"voice");}}><Headphones/></Button>}
-    </>} submit={<Button data-promptbox-submit-action="" type="submit" size="icon" className="room-composer-send" aria-label={factoryMode?"Start factory run":"Send message"} title={factoryMode?"Start factory run":"Send message"}
-        disabled={!draft.trim() || sending || recording || (factoryMode && (!factory.allowed || !!factory.issue || new TextEncoder().encode(draft.trim()).length>8000)) || (!factoryMode && Boolean(context?.review)&&!target)}><ArrowUp/></Button>}
+    </>} submit={<Button data-promptbox-submit-action="" type="submit" size="icon" className="room-composer-send" aria-label={factoryMode?"Start factory run":consultation?"Send to worker":"Send message"} title={factoryMode?"Start factory run":consultation?"Send to worker":"Send message"}
+        disabled={!draft.trim() || sending || recording || (consultation && !consultOpen) || (factoryMode && (!factory.allowed || !!factory.issue || new TextEncoder().encode(draft.trim()).length>8000)) || (!factoryMode && Boolean(context?.review)&&!target)}><ArrowUp/></Button>}
     />
     {factoryMode && new TextEncoder().encode(draft.trim()).length>8000 && <p role="alert" className="text-xs text-destructive">Shorten the brief to 8,000 UTF-8 bytes.</p>}
     {voiceOptions && !recording && <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">

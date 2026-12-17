@@ -64,7 +64,7 @@ def client(path, phase, prompt, cwd):
     state = load(path)
     command = [sys.executable, "-I", "-B", str(TOOLS), str(path), phase]
     wire = {k:v for k,v in os.environ.items() if k in ("CROSSTHREADS_ADDR","CROSSTHREADS_LOCAL_KEY_FILE")}
-    names = [spec["name"] for spec in module["inventory"](phase)]
+    names = [spec["name"] for spec in module["inventory"](phase, state.get("voice_enabled",False))]
     if phase == "worker":
         cmd = ["codex","exec","--ignore-user-config","--ignore-rules","--ephemeral",
                "--skip-git-repo-check","-s","workspace-write","-C",str(cwd)]
@@ -78,6 +78,8 @@ def client(path, phase, prompt, cwd):
             config[f"mcp_servers.factory.tools.{name}.approval_mode"] = "approve"
         for key, value in config.items():
             cmd.extend(["-c",key + "=" + json.dumps(value)])
+        if state.get("voice_enabled"):
+            cmd += ["--json"]
         cmd += [prompt]
     else:
         server = "factory_lead" if phase in module["LEAD_PHASES"] else "factory_reviewer"
@@ -90,11 +92,11 @@ def client(path, phase, prompt, cwd):
                "--setting-sources","user","--strict-mcp-config","--settings",'{"disableAllHooks":true}',
                "--system-prompt-snapshot","off","--tools","","--mcp-config",str(cfg),
                "--allowedTools",",".join("mcp__"+server+"__"+n for n in names)]
-        if phase == "publish":
+        if phase in ("publish", "handback"):
             cmd += ["--verbose", "--output-format", "stream-json"]
         if phase == "plan":
             cmd += ["--session-id",state["session"]]
-        elif phase in ("collect","publish"):
+        elif phase in ("collect","publish","handback"):
             cmd += ["--resume",state["session"]]
         else:
             cmd += ["--no-session-persistence"]
@@ -103,15 +105,37 @@ def client(path, phase, prompt, cwd):
         env = {**os.environ, "ENABLE_TOOL_SEARCH": "false"} if phase != "worker" else None
         with tempfile.TemporaryFile() as events:
             result = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL,
-                                    stdout=events if phase == "publish" else subprocess.DEVNULL,
+                                    stdout=events if phase in ("publish","handback") or (phase == "worker" and state.get("voice_enabled")) else subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, env=env,
-                                    timeout=2100 if phase == "publish" else 900)
+                                    timeout=2100 if phase == "publish" else (1500 if phase == "worker" and state.get("voice_enabled") else 900))
             if phase == "publish":
                 record_publication_call(path, events)
+            elif phase in ("worker","handback") and state.get("voice_enabled"):
+                record_voice_session(path, events, phase)
     except subprocess.TimeoutExpired:
         raise FactoryError(f"The {phase} session timed out. Its task and checkout are preserved.") from None
     require(result.returncode == 0,
             f"The {phase} session exited. Check the local agent’s sign-in and usage limits, then retry this run.")
+
+
+def record_voice_session(path, events, phase):
+    events.seek(0)
+    for line in events:
+        try:
+            event = json.loads(line)
+        except (UnicodeError,ValueError):
+            continue
+        worker = phase == "worker" and event.get("type") == "thread.started"
+        lead = phase == "handback" and event.get("type") == "system" and event.get("subtype") == "init"
+        if worker or lead:
+            session_id = event.get("thread_id" if worker else "session_id")
+            if isinstance(session_id,str) and 1 <= len(session_id) <= 128:
+                state = load(path)
+                if lead:
+                    require(session_id == state["session"], "The lead did not resume its original session.")
+                state["voice_worker_session" if worker else "voice_lead_session"] = session_id
+                save(path,state)
+            return
 
 
 def record_publication_call(path, events):
@@ -180,7 +204,11 @@ def run(opts, path):
     require(mcp and Path(mcp).is_file(),"Set CROSSTHREADS_MCP_BIN to the installed ct-mcp executable.")
     require(not opts.publish_draft or (opts.repo and opts.base),"Choose a GitHub repository and base branch to publish.")
     require(os.environ.get("CROSSTHREADS_LOCAL_KEY_FILE"),"Set the local daemon key file path.")
-    fingerprint = hashlib.sha256(json.dumps([str(project),brief,roles,opts.run_id,opts.repo,opts.base,opts.publish_draft]).encode()).hexdigest()
+    voice_enabled = getattr(opts, "voice_handoff", False)
+    identity = [str(project),brief,roles,opts.run_id,opts.repo,opts.base,opts.publish_draft]
+    if voice_enabled:
+        identity.append("voice-handoff")
+    fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     preflight = rpc("crew_session",project=str(project),tool="claude-code",lead="claude-code",
                     partner="codex",run_id=opts.run_id,goal=brief[:1000],launch=False)
     current_room = preflight["room"]
@@ -194,7 +222,7 @@ def run(opts, path):
     else:
         s={"run":opts.run_id,"project":str(project),"room":current_room,"mcp":str(Path(mcp).resolve()),
            "lead":roles[0],"worker":roles[1],"reviewer":roles[2],"fingerprint":fingerprint,
-           "start":initial_head,"publish":opts.publish_draft,"session":str(uuid.uuid4())}
+           "start":initial_head,"publish":opts.publish_draft,"voice_enabled":voice_enabled,"session":str(uuid.uuid4())}
         save(path,s)
     if s.get("finished"):
         print(json.dumps({"phase":"completed", "room":s["room"],"task":s["task"],"head":s["head"],"url":s.get("url")}),flush=True)
@@ -221,13 +249,31 @@ def run(opts, path):
         verify_task_checkout(s, evidence(s))
     if not s.get("head"):
         progress(s,"working",f"{s['worker']} is implementing the brief in its own Git checkout.")
-        client(path,"worker","Read crossthreads_room_wait for the assigned task. Implement only its explicit scope in this checkout. Use the shell to inspect files and run applicable local checks. Do not make a git commit yourself, push, publish or access unrelated files. When verified, use commit_task to commit and report what changed and which checks passed. If you cannot finish, leave the task open.",s["tree"])
+        worker_prompt = "Read crossthreads_room_wait for the assigned task. Implement only its explicit scope in this checkout. Use the shell to inspect files and run applicable local checks. Do not make a git commit yourself, push, publish or access unrelated files. When verified, use commit_task to commit and report what changed and which checks passed. If you cannot finish, leave the task open."
+        if voice_enabled:
+            worker_prompt += (" The human requested a live conversation with you after the commit. Stay in this same exec session. "
+                              "Immediately call wait_voice_turn after commit_task. On QUESTION answer it conversationally using "
+                              "answer_voice_turn with its ID, then wait again. On WAIT call wait_voice_turn again. Only finish "
+                              "after RETURN or END. During this discussion explain the work you actually performed; do not modify "
+                              "files or broaden this task. The independent review follows your handback.")
+        client(path,"worker",worker_prompt,s["tree"])
         s=load(path)
     require(s.get("head"),"Codex did not produce a verified local commit. Inspect the task checkout.")
     e=evidence(s)
     require(e["head"]==s["head"] and e["base"]==s["base"] and not e["dirty"],"The task checkout changed during the run.")
     if e["task"]["status"]!="done":
         bridge(s,"task",room=s["room"],me=s["worker"],id=s["task"],status="done",result=s["result"])
+    if voice_enabled and not s.get("voice_lead_replied"):
+        if s.get("voice_phase") not in ("returning","expired"):
+            s.update(voice_phase="expired",voice_end_reason="The implementation session ended before a return request.")
+            save(path,s)
+        progress(s,"handback","The original lead is collecting the worker consultation before review.")
+        client(path, "handback", "Resume as the same lead who delegated this task. Use read_voice_handoff to read "
+               "the worker result, human questions, answers and return request. Answer the human's last request "
+               "and explain what will be reviewed next. Use acknowledge_voice_return to post this reply before "
+               "the independent review. Do not publish or claim review has finished.", project)
+        s = load(path)
+        require(s.get("voice_lead_replied"), "The original lead did not post its handback. Resume to retry.")
     if not s.get("verdict"):
         request=rpc("workspace_review",room=s["room"],id=s["task"],project=str(project),reviewer=s["reviewer"],
                     expected_head=s["head"],expected_base=s["base"],request_id="factory-"+s["run"])
@@ -276,6 +322,7 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--expected-head")
     parser.add_argument("--publish-draft",action="store_true")
+    parser.add_argument("--voice-handoff",action="store_true",help="Keep the implementing Codex session available for a bounded human consultation before review.")
     args=parser.parse_args()
     folder=Path(args.state_dir or tempfile.mkdtemp(prefix="crossthreads-factory-"))
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)

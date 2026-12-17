@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 class FactoryError(Exception):
@@ -92,22 +93,134 @@ TOOLS = {
 }
 
 
-LEAD_PHASES = ("plan", "collect", "publish")
+VOICE_TOOLS = {
+    "worker": [
+        tool_schema("wait_voice_turn", "After committing, wait for the next human consultation turn on this task. Call again on WAIT; exit only on RETURN or END."),
+        tool_schema("answer_voice_turn", "Answer the pending human question about this task, using its exact question ID.", ("id","text")),
+    ],
+    "handback": [
+        tool_schema("read_voice_handoff", "Read this task's worker result, consultation and return request."),
+        tool_schema("acknowledge_voice_return", "Reply to the human as the original lead before starting review.", ("text",)),
+    ],
+}
+
+LEAD_PHASES = ("plan", "collect", "publish", "handback")
 
 
-def inventory(phase):
-    # Claude caches an MCP tool list across resumed turns. The lead sees the same
-    # schemas from the outset; call_tool still enforces the actual phase.
+def phase_tools(phase, voice_enabled):
+    return TOOLS.get(phase, []) + (VOICE_TOOLS.get(phase, []) if voice_enabled else [])
+
+
+def inventory(phase, voice_enabled=False):
+    # Resumed Claude turns share their initial MCP schema; execution is phase-specific.
     if phase in LEAD_PHASES:
-        return [tool for stage in LEAD_PHASES for tool in TOOLS[stage]]
-    return TOOLS[phase]
+        return [tool for stage in LEAD_PHASES for tool in phase_tools(stage, voice_enabled)]
+    return phase_tools(phase, voice_enabled)
+
+
+def voice_entries(path, s):
+    inbox = path.with_name("voice-inbox.jsonl")
+    try:
+        with inbox.open("rb") as file:
+            raw = file.read(256 * 1024 + 1)
+    except FileNotFoundError:
+        return []
+    if len(raw) > 256 * 1024:
+        raise FactoryError("The consultation inbox exceeds its size limit.")
+    done = {item["id"] for item in s.get("voice_history", [])}
+    result = []
+    for line in raw.splitlines():
+        try:
+            entry = json.loads(line)
+        except (ValueError,UnicodeError):
+            continue
+        if not isinstance(entry, dict) or any(entry.get(k) != s[k] for k in ("room","run","task")):
+            continue
+        received = entry.get("submitted_at")
+        if received is not None and (not isinstance(received,(int,float)) or received > s["voice_until"]):
+            continue
+        key, action, text = entry.get("id"), entry.get("action"), entry.get("text")
+        if (not isinstance(key, str) or not key or len(key)>128 or key in done
+                or action not in ("ask","return") or not isinstance(text,str) or len(text)>8000
+                or (action == "ask" and not text.strip())):
+            continue
+        result.append({"id":key,"action":action,"text":text})
+        done.add(key)
+    return result
+
+
+def wait_voice_turn(path, s):
+    if not s.get("head"):
+        raise FactoryError("Commit the task before opening its consultation.")
+    now = int(time.time())
+    if s.get("voice_phase") in (None, "waiting_worker"):
+        s.update(voice_phase="worker", voice_until=now+180, voice_limit=now+600)
+        save(path, s)
+    if s["voice_phase"] != "worker":
+        return "END: the consultation has closed."
+    end_poll = time.monotonic() + 16
+    while True:
+        entries = voice_entries(path, s)
+        if entries:
+            entry = entries[0]
+            if entry["action"] == "return":
+                s.update(voice_phase="returning", voice_return=entry["text"])
+                save(path,s)
+                return "RETURN: the human has handed this task back to the lead. Finish your turn now."
+            if len(s.get("voice_history",[])) >= 8:
+                raise FactoryError("This consultation has used all eight questions.")
+            return "QUESTION " + json.dumps(entry, ensure_ascii=False) + "\nReply using answer_voice_turn, then call wait_voice_turn again."
+        if time.time() >= s["voice_until"]:
+            s.update(voice_phase="expired", voice_end_reason="The consultation time limit was reached.")
+            save(path, s)
+            return "END: consultation time elapsed; finish your turn."
+        if time.monotonic() >= end_poll:
+            return "WAIT: no human turn yet. Call wait_voice_turn again."
+        time.sleep(.25)
 
 
 def call_tool(path, phase, name, args):
     s = json.loads(path.read_text())
     room = s["room"]
-    if name not in [t["name"] for t in TOOLS[phase]]:
+    if name not in [t["name"] for t in phase_tools(phase, s.get("voice_enabled", False))]:
         raise FactoryError("Tool is unavailable in this phase.")
+    if name == "wait_voice_turn":
+        return wait_voice_turn(path, s)
+    if name == "answer_voice_turn":
+        if s.get("voice_phase") != "worker":
+            raise FactoryError("The consultation is closed.")
+        history = s.setdefault("voice_history", [])
+        if any(entry["id"] == args["id"] for entry in history):
+            return "Answer already delivered. Call wait_voice_turn."
+        entries = voice_entries(path, s)
+        if not entries or entries[0]["action"] != "ask" or entries[0]["id"] != args["id"] or len(history)>=8:
+            raise FactoryError("Answer the currently pending question for this task.")
+        answer = args["text"].strip()
+        if not 1 <= len(answer) <= 3000:
+            raise FactoryError("Use a concise answer up to 3000 characters.")
+        bridge(s,"room_send",room=room,me=s["worker"],to="human",wait=False,text=f"[{s['task']}] {answer}")
+        history.append({"id":args["id"],"question":entries[0]["text"],"answer":answer})
+        s["voice_until"] = min(int(time.time()) + 180, s["voice_limit"])
+        save(path,s)
+        return "Answer delivered. Call wait_voice_turn again."
+    if name in ("read_voice_handoff","acknowledge_voice_return"):
+        if s.get("voice_phase") not in ("returning","expired","returned"):
+            raise FactoryError("The worker still holds the consultation.")
+        if name == "read_voice_handoff":
+            return json.dumps({"task":s["task"],"worker":s["worker"],"result":s["result"],
+                               "conversation":s.get("voice_history",[]),"return":s.get("voice_return",""),
+                               "end_reason":s.get("voice_end_reason","")},ensure_ascii=False)
+        if s.get("voice_lead_replied"):
+            return "You already replied to the human."
+        reply = args["text"].strip()
+        if not 1 <= len(reply) <= 3000:
+            raise FactoryError("Write a concise response up to 3000 characters.")
+        bridge(s,"room_send",room=room,me=s["lead"],to="human",wait=False,text=f"[{s['task']}] {reply}")
+        s["voice_lead_replied"] = True
+        if s["voice_phase"] == "returning":
+            s["voice_phase"] = "returned"
+        save(path,s)
+        return "Your reply was posted. Finish this turn so independent review can begin."
     if name == "crossthreads_handoff":
         if s.get("task"):
             return "Already assigned " + s["task"]
@@ -129,6 +242,8 @@ def call_tool(path, phase, name, args):
             raise FactoryError("Describe the change and verification in 1–3500 characters.")
         head = stage_and_commit(s)
         s.update(head=head, result=summary + "\nCommit " + head)
+        if s.get("voice_enabled"):
+            s["voice_phase"] = "waiting_worker"
         save(path, s)
         text = bridge(s, "task", room=room, me=s["worker"], id=s["task"], status="done", result=s["result"])
     elif name == "inspect_commit":
@@ -184,6 +299,8 @@ def call_tool(path, phase, name, args):
     else:
         raise FactoryError("Unknown tool.")
     save(path, s)
+    if name == "commit_task" and s.get("voice_enabled"):
+        return text + "\nLive consultation was requested. Stay in this session and call wait_voice_turn now."
     return text
 
 
@@ -197,7 +314,7 @@ def serve(path, phase):
             result = {"protocolVersion": req["params"]["protocolVersion"], "capabilities": {"tools": {}},
                       "serverInfo": {"name": "crossthreads_factory", "version": "1"}}
         elif method == "tools/list":
-            result = {"tools": inventory(phase)}
+            result = {"tools": inventory(phase, json.loads(path.read_text()).get("voice_enabled", False))}
         elif method == "tools/call":
             try:
                 value = call_tool(path, phase, req["params"]["name"], req["params"].get("arguments", {}))

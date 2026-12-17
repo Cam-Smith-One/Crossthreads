@@ -666,11 +666,11 @@ function Themes({ onOpenSession }: { onOpenSession: (id: string) => void }) {
             return (
               <Card
                 key={i}
-                className={cn("flex flex-col gap-3 p-4 shadow-none transition-opacity", naming && "opacity-60")}
+                className={cn("flex min-w-0 max-w-full flex-col gap-3 p-4 shadow-none transition-opacity", naming && "opacity-60")}
                 style={{ flexGrow: 1 + weight * 3, flexBasis: `${200 + weight * 120}px` }}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold leading-snug">{t.label}</h3>
+                  <h3 className="min-w-0 break-words text-sm font-semibold leading-snug">{t.label}</h3>
                   <Badge variant="secondary" className="shrink-0 tabular-nums" title={`${t.size} sessions`}>
                     {t.size}
                   </Badge>

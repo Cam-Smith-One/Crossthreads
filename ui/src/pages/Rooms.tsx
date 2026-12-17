@@ -5,7 +5,7 @@ import { ProjectCrew } from "@/components/ProjectCrew";
 
 import * as React from "react";
 import { ArrowDown, AudioLines, ChevronDown, FolderGit2, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, Users, X } from "lucide-react";
-import { getRooms, type RoomView } from "@/api";
+import { getRooms, type FactoryRunSummary, type RoomView } from "@/api";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { ProjectTimeline } from "@/components/ProjectTimeline";
 import { initials, identityTone } from "@/components/ProjectMessage";
@@ -79,6 +79,8 @@ export function RoomsPage({
   const [rooms, setRooms] = React.useState<RoomView[] | null>(null);
   const [linkedVoice, setLinkedVoice] = React.useState<ReturnType<typeof parseRoomLink>>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [taskRun,setTaskRun]=React.useState<{room:string;run?:FactoryRunSummary}>();
+  const updateTaskRun=React.useCallback((run?:FactoryRunSummary)=>{if(selected)setTaskRun({room:selected,run});},[selected]);
   const [details, setDetails] = React.useState(false);
   const [panel, setPanel] = React.useState<"tasks" | "changes" | "team">("tasks");
   const [wide, setWide] = React.useState(() => window.matchMedia("(min-width: 1080px)").matches);
@@ -266,7 +268,7 @@ export function RoomsPage({
           <ListTodo size={16}/><strong>An agent is waiting for permission to start</strong>
           <Button size="sm" variant="outline" onClick={()=>inspect("tasks")}>Review request</Button>
         </div>}
-                {canManageCrew && <StoppedFactoryRuns key={current.room} room={current.room} task={taskId} onResumed={()=>refreshMessages()}/>}
+                {canManageCrew && <StoppedFactoryRuns key={current.room} room={current.room} task={taskId} onTaskRun={updateTaskRun} onResumed={()=>refreshMessages()}/>}
         <section aria-label="Project conversation" className="project-chat-body">
         <div ref={stream} style={{overflowAnchor:"none"}} className="project-stream scrollbar-thin" role="log" aria-live="polite" aria-label="Conversation timeline" onScroll={e=>{
           const el=e.currentTarget;
@@ -288,7 +290,7 @@ export function RoomsPage({
                   <p>{!task ? "This task is unavailable in this project." : "This review attachment is unavailable in this tab. Reopen it from the task inspector."}</p>
                   <a className="text-primary underline" href={task ? taskRoomLink(current.room,taskId) : "#/rooms/" + encodeURIComponent(current.room)}>{task ? "Open task conversation" : "Open project conversation"}</a>
                 </div> : canPost ? (
-                  <RoomComposer onFactoryTaskReady={async id => (await refresh()).some(r => r.room === current.room && r.tasks?.some(t => t.id === id))} canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey,!!roomLink?.factory,!!roomLink?.factoryMic])} context={context} defaultRecipient={task?.owner || task?.created_by}
+                  <RoomComposer taskRun={taskRun?.room===current.room && taskRun.run?.task===taskId ? taskRun.run : undefined} onFactoryTaskReady={async id => (await refresh()).some(r => r.room === current.room && r.tasks?.some(t => t.id === id))} canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey,!!roomLink?.factory,!!roomLink?.factoryMic])} context={context} defaultRecipient={task?.owner || task?.created_by}
                     factoryStart={!!roomLink?.factory && canManageCrew} factoryMic={!!roomLink?.factoryMic && canManageCrew} requestedVoice={review?.reviewer || roomLink?.voice || ""} room={current} messages={messages} loading={roomFeed.loading}
                     onSent={() => { stick.current = true; refreshMessages(); }} onError={onError} />
                 ) : (

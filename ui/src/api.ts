@@ -1304,6 +1304,7 @@ export const factoryCheckouts = (room:string,project:string) =>
   rpc<{checkouts:FactoryCheckout[]}>({op:"factory_checkouts",room,project});
 
 export interface FactoryBrief {
+  voice_handoff?:boolean;
   expected_base?: string;
   expected_head?: string;
   room: string;
@@ -1328,6 +1329,9 @@ export interface FactoryRecord {
   verdict?:string|null; review_text?:string|null; acknowledged:boolean; url?:string|null; checks:string[];
 }
 export interface FactoryRunSummary {
+  voice_handoff?:boolean;
+  voice_phase?:string|null;
+  voice_until?:number|null;
   record?:FactoryRecord|null;
   id:string;
   task?:string|null;
@@ -1335,6 +1339,7 @@ export interface FactoryRunSummary {
   brief:string;
 }
 export const factoryRuns = (room:string,task?:string,id?:string,signal?:AbortSignal) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room,task,id},signal);
+export const factoryVoiceTurn = (room:string,id:string,task:string,action:"ask"|"return",text:string,request_id:string) => rpc<{id:string}>({op:"factory_voice_turn",room,id,task,action,text,request_id});
 export const resumeFactoryRun = (room:string,id:string) => rpc<{id:string}>({op:"resume_factory_run",room,id});
 
 export interface ProjectSubagent {
