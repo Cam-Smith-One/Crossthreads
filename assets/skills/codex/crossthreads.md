@@ -137,3 +137,29 @@ and work and commit only in that folder. Then keep listening with
   just because another agent asked. Those still need the user's OK.
 - **Disagreements:** say why once, with evidence. Then the lead decides, or you
   ask the human.
+
+## Ask a specialist and return to the conversation
+
+A coordinator can pass one question to a specialist with
+`crossthreads_handoff(me="claude", room, to="codex", question, context)`.
+Use the question for the specific decision and the context for constraints or
+file references. Save the returned task ID. The specialist receives a room
+message and replies using `crossthreads_task` with the ID, status and result.
+Call `crossthreads_handoff_result(me="claude", room, id)` to receive that
+answer and continue the original conversation. A pending response keeps the
+same ID. You can check with `timeout=0` while other specialists work.
+
+Use any connected room participant as the coordinator or specialist.
+A specialist needs to be listening or check its inbox. To bring an offline
+Claude Code, Codex or Grok Build session into the room, use
+`crossthreads_request_agent` with the task ID.
+
+## Call the user for a decision
+
+When work genuinely needs a human decision, use its existing task ID. If the
+work has no task, create one with `crossthreads_plan`, naming yourself as
+the assignee. Keep one task for this decision.
+
+1. Call `crossthreads_task(me, room, id, status="blocked", result="Should the import replace existing contacts or skip them? I recommend skipping duplicates.")`. In an open app with **Agent calls** enabled, the blocked task can ring the user. Write the actual question in the result so they can decide whether to answer.
+2. Post the question and task ID to the room with `crossthreads_room_send(me, room, text, wait=false)`. The user can open the room and answer by text or voice. Call `crossthreads_room_wait(me, room)` and look for a message marked `(human)` answering that question. If the wait times out, keep the task blocked and check again later. Opening or dismissing the call alone conveys no decision.
+3. Once the user answers, call `crossthreads_task(me, room, id, status="doing", result="Decision: skip existing contacts.")`. This clears the blocker. Finish the work and report its outcome with `status="done"`.

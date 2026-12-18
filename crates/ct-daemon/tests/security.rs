@@ -318,6 +318,7 @@ fn room_messages_have_a_size_limit() {
     }
     assert!(matches!(
         d.handle(Request::RoomPost {
+            task_id: None,
             room: "demo".into(),
             text: huge,
             to: None,

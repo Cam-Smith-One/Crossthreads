@@ -29,6 +29,56 @@ fn redact_conversation(convo: &mut Conversation) {
     }
 }
 
+/// Explicit project-only discovery for native transcripts. Check the recorded cwd
+/// before parsing messages; the full parsed project must independently match.
+pub fn index_project_agents(
+    room: &str,
+    mut ingest: impl FnMut(&Conversation) -> Result<()>,
+) -> Result<()> {
+    use std::io::{BufRead, BufReader, Read};
+    let mut keys = std::collections::HashMap::new();
+    for connector in ct_connectors::builtin() {
+        if !matches!(connector.tool().slug(), "claude-code" | "codex") || !connector.detect() {
+            continue;
+        }
+        for session in connector.discover()? {
+            if !session.path.is_file() {
+                continue;
+            }
+            let Ok(f) = std::fs::File::open(&session.path) else {
+                continue;
+            };
+            let cwd = BufReader::new(f.take(1024 * 1024))
+                .lines()
+                .take(32)
+                .map_while(|l| l.ok())
+                .find_map(|line| {
+                    let v: serde_json::Value = serde_json::from_str(&line).ok()?;
+                    v.get("cwd")
+                        .or_else(|| v.pointer("/payload/cwd"))
+                        .and_then(|p| p.as_str())
+                        .map(str::to_owned)
+                });
+            let Some(cwd) = cwd else { continue };
+            let key = keys
+                .entry(cwd.clone())
+                .or_insert_with(|| ct_core::repo::repo_key_for(&cwd));
+            if key.as_deref() != Some(room) || ct_core::is_helper_project(Some(&cwd)) {
+                continue;
+            }
+            let Ok(mut conversation) = connector.parse(&session) else {
+                continue;
+            };
+            if conversation.project.as_deref() != Some(&cwd) {
+                continue;
+            }
+            redact_conversation(&mut conversation);
+            ingest(&conversation)?;
+        }
+    }
+    Ok(())
+}
+
 /// Summary of one indexing pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IndexReport {

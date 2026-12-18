@@ -1383,6 +1383,48 @@ fn rooms_daemon(cap: i64) -> Client {
 }
 
 #[test]
+fn concurrent_waits_keep_an_alias_listening_until_its_last_wait_exits() {
+    use serde_json::json;
+    let client = rooms_daemon(0);
+    let long = Client::new(client_addr(&client));
+    let waiter = thread::spawn(move || {
+        room(
+            &long,
+            json!({
+                "op":"room_wait","room":"standby","me":"bob","timeout":10
+            }),
+        )
+    });
+    let listening = || match client.call(&Request::Rooms).unwrap() {
+        Response::Rooms { rooms } => rooms
+            .iter()
+            .filter(|r| r.room == "standby")
+            .flat_map(|r| &r.agents)
+            .any(|a| a.name == "bob" && a.listening),
+        _ => panic!("expected a room roster"),
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !listening() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "first listener never registered"
+        );
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    room(
+        &client,
+        json!({"op":"room_wait","room":"standby","me":"bob","timeout":0}),
+    );
+    assert!(listening(), "short wait cleared the other active listener");
+    room(
+        &client,
+        json!({"op":"room_send","room":"standby","me":"alice","text":"hello","to":"bob","wait":false}),
+    );
+    assert!(waiter.join().unwrap().contains("hello"));
+    assert!(!listening(), "finished wait left stale presence");
+}
+
+#[test]
 fn rooms_ping_pong_dms_and_isolation() {
     let client = rooms_daemon(0);
     use serde_json::json;
@@ -1480,6 +1522,7 @@ fn rooms_turn_cap_holds_until_done_or_the_human_steps_in() {
     // The human extends it from the board.
     let Response::RoomPosted { .. } = client
         .call(&Request::RoomPost {
+            task_id: None,
             room: "cap".into(),
             text: "keep going".into(),
             to: None,
@@ -1506,6 +1549,7 @@ fn rooms_turn_cap_holds_until_done_or_the_human_steps_in() {
     assert!(matches!(
         client
             .call(&Request::RoomPost {
+                task_id: None,
                 room: "cap".into(),
                 text: "  ".into(),
                 to: None,
@@ -2598,6 +2642,32 @@ fn text_of(r: Response) -> String {
 }
 
 #[test]
+fn invalid_second_assignment_rolls_back_the_board_and_first_brief() {
+    use ct_daemon::rooms::crew::TaskSpec;
+    let d = Daemon::new(
+        Store::open_in_memory().unwrap(),
+        Box::new(HashEmbedder::default()),
+    );
+    let result = d.handle(Request::RoomPlan {
+        me: "claude".into(),
+        room: "rollback".into(),
+        tasks: vec![
+            TaskSpec {
+                title: "First assignment".into(),
+                to: Some("codex".into()),
+                ..Default::default()
+            },
+            TaskSpec::default(),
+        ],
+    });
+    assert!(matches!(result, Response::Error { .. }));
+    let Response::Rooms { rooms } = d.handle(Request::Rooms) else {
+        panic!("expected rooms")
+    };
+    assert!(rooms.iter().all(|r| r.room != "rollback"));
+}
+
+#[test]
 fn a_lead_plans_tasks_workers_finish_them_and_gather_returns() {
     let d = Daemon::new(
         Store::open_in_memory().unwrap(),
@@ -2793,6 +2863,15 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
             "start",
         ],
     );
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/team/api.git",
+        ],
+    );
     let wt_base = tmp.path().join("worktrees");
     std::env::set_var("CROSSTHREADS_WORKTREES", &wt_base);
     let room = git(&repo, &["rev-parse", "--show-toplevel"]);
@@ -2852,6 +2931,68 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
         remove: false,
     }));
     assert!(bad.starts_with("Error"), "{bad}");
+
+    let inspect = |create| Request::TaskChanges {
+        project: Some(room.clone()),
+        room: ct_daemon::rooms::room_id(&room),
+        id: id.clone(),
+        create,
+        open: false,
+    };
+    let project_key = ct_daemon::rooms::room_id(&room);
+    assert_ne!(project_key, room);
+    let Response::TaskChanges(reopened) = d.handle(Request::TaskChanges {
+        project: None,
+        room: project_key,
+        id: id.clone(),
+        create: false,
+        open: false,
+    }) else {
+        panic!("expected worktree evidence from the project permalink");
+    };
+    assert_eq!(reopened.project.as_deref(), Some(room.as_str()));
+    assert_eq!(reopened.branch.as_deref(), Some(branch.as_str()));
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("feature.txt"), "committed implementation\n").unwrap();
+    git(&path, &["add", "feature.txt"]);
+    git(
+        &path,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "Implement",
+        ],
+    );
+    std::fs::write(
+        path.join("feature.txt"),
+        "implementation plus working changes\n",
+    )
+    .unwrap();
+    std::fs::write(path.join("notes.txt"), "untracked private draft").unwrap();
+    let Response::TaskChanges(changes) = d.handle(inspect(false)) else {
+        panic!("expected Git evidence");
+    };
+    assert_eq!(changes.base.as_deref(), Some(base.as_str()));
+    assert_eq!(changes.base_source.as_deref(), Some("worktree_creation"));
+    assert_eq!(changes.branch.as_deref(), Some(branch.as_str()));
+    assert_ne!(changes.head, changes.base);
+    assert_eq!(changes.files, ["feature.txt", "notes.txt"]);
+    assert!(changes
+        .diff
+        .contains("+implementation plus working changes"));
+    assert!(!changes.truncated && !changes.diff.contains("untracked private draft"));
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    std::fs::write(path.join("feature.txt"), "abc".repeat(50_000)).unwrap();
+    let Response::TaskChanges(changes) = d.handle(inspect(false)) else {
+        panic!("expected bounded evidence");
+    };
+    assert!(changes.truncated && changes.diff.len() <= 96 * 1024);
+    std::fs::remove_file(path.join("notes.txt")).unwrap();
+    git(&path, &["restore", "feature.txt"]);
 
     // Removing takes the folder away but keeps the branch for merging.
     let gone = text_of(d.handle(Request::RoomWorktree {
@@ -2917,4 +3058,53 @@ fn a_task_gets_its_own_worktree_and_agent_starts_wait_for_the_user() {
         device: Some("stranger".into()),
     }))
     .starts_with("Error"));
+    let create_task = |title: &str| Request::WorkspaceTask {
+        room: room.clone(),
+        title: title.into(),
+        brief: "Check release notes".into(),
+        request_id: Some("stable-1".into()),
+    };
+    let Response::WorkspaceTask { task } = d.handle(create_task("Inspect release")) else {
+        panic!("expected new task");
+    };
+    assert_eq!(task.owner, "");
+    let Response::WorkspaceTask { task: same } = d.handle(create_task("Inspect release")) else {
+        panic!("expected receipt");
+    };
+    assert_eq!(task.id, same.id);
+    assert!(matches!(
+        d.handle(create_task("Different")),
+        Response::Error { .. }
+    ));
+    let inspect = |create: bool, supplied: &str| Request::TaskChanges {
+        room: ct_daemon::rooms::room_id(&room),
+        id: task.id.clone(),
+        project: Some(supplied.into()),
+        create,
+        open: false,
+    };
+    let Response::TaskChanges(empty) = d.handle(inspect(false, &room)) else {
+        panic!("expected task metadata");
+    };
+    assert!(empty.worktree.is_none() && empty.diff.is_empty() && empty.files.is_empty());
+    assert_eq!(empty.task.id, task.id);
+    let Response::TaskChanges(new_tree) = d.handle(inspect(true, &room)) else {
+        panic!("expected prepared worktree");
+    };
+    assert!(new_tree.worktree.is_some());
+    assert_eq!(new_tree.head, new_tree.base);
+    let Response::TaskChanges(reopened) =
+        d.handle(inspect(false, new_tree.worktree.as_deref().unwrap()))
+    else {
+        panic!("expected evidence when another linked checkout is selected");
+    };
+    assert_eq!(reopened.worktree, new_tree.worktree);
+    assert_eq!(reopened.head, new_tree.head);
+    let other = tmp.path().join("unrelated");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    assert!(matches!(
+        d.handle(inspect(false, other.to_str().unwrap())),
+        Response::Error { .. }
+    ));
 }

@@ -5,7 +5,7 @@
 //! store to back up, sync, or purge.
 
 /// Bumped when the schema changes; the store refuses to open a newer version.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// Executed once on open. Idempotent (`IF NOT EXISTS`); FTS5 stays in sync with
 /// `messages` via triggers so callers only ever touch the base table.
@@ -183,6 +183,47 @@ CREATE TABLE IF NOT EXISTS room_messages (
     origin_seq INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_room_messages_room ON room_messages(room, id);
+
+CREATE TABLE IF NOT EXISTS workspace_reviews (
+    id TEXT PRIMARY KEY,
+    room TEXT NOT NULL,
+    task TEXT NOT NULL,
+    head TEXT NOT NULL,
+    base TEXT NOT NULL,
+    reviewer TEXT NOT NULL,
+    assignee TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'requested',
+    answered INTEGER,
+    response TEXT,
+    request_id TEXT NOT NULL,
+    UNIQUE(room,request_id)
+);
+CREATE INDEX IF NOT EXISTS workspace_reviews_task ON workspace_reviews(room,task);
+CREATE INDEX IF NOT EXISTS workspace_reviews_pending ON workspace_reviews(room,reviewer) WHERE state='requested';
+CREATE TRIGGER IF NOT EXISTS workspace_review_answer AFTER INSERT ON room_messages
+WHEN NEW.human=0 AND NEW.recipient IN ('human','you')
+AND (NEW.text LIKE 'APPROVE rv_%' OR NEW.text LIKE 'REQUEST_CHANGES rv_%')
+BEGIN
+  UPDATE workspace_reviews
+     SET state=CASE WHEN substr(NEW.text,1,8)='APPROVE ' THEN 'approved' ELSE 'changes_requested' END,
+         answered=NEW.ts, response=substr(NEW.text,1,8000)
+   WHERE state='requested' AND room=NEW.room
+     AND reviewer=CASE WHEN COALESCE(NEW.device,'')='' THEN NEW.author ELSE NEW.author||'@'||NEW.device END
+     AND trim(substr(NEW.text,1,instr(NEW.text||char(10),char(10))-1),char(13)) IN
+        ('APPROVE '||id||' '||head||' '||task, 'REQUEST_CHANGES '||id||' '||head||' '||task);
+END;
+CREATE TABLE IF NOT EXISTS workspace_task_receipts (
+    room TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    PRIMARY KEY (room, request_id)
+);
+CREATE TABLE IF NOT EXISTS room_task_posts (
+    message_id INTEGER NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    PRIMARY KEY(task_id,message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_task_posts_message ON room_task_posts(message_id);
 
 -- Who has taken part in a room, how far each has read, and (when a hook has
 -- told us) which session each one is.
