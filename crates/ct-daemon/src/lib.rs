@@ -19,6 +19,7 @@ use ct_store::Store;
 
 pub mod federation;
 pub mod fluency;
+mod git_projects;
 pub mod glance;
 mod http;
 pub mod insights;
@@ -36,6 +37,8 @@ pub mod schedule;
 pub mod setup;
 mod shared;
 mod standing;
+pub mod subagents;
+pub mod task_git_evidence;
 pub mod weekly;
 mod work;
 pub use ct_store::{
@@ -70,6 +73,8 @@ pub struct Daemon {
     live: Arc<live::LiveRegistry>,
     /// Wakes agents waiting in rooms, and tracks who is listening.
     rooms: Arc<rooms::RoomHub>,
+    local_socket: Arc<std::sync::OnceLock<std::net::SocketAddr>>,
+    crew_launches: Arc<Mutex<launch::CrewLaunches>>,
     /// Agent messages allowed per room exchange; 0 = no cap.
     room_turn_cap: i64,
     /// Paired phones and the phone listener's switch (SPEC FR-BRD-04).
@@ -107,6 +112,8 @@ impl Daemon {
             federation: None,
             live: Arc::new(live::LiveRegistry::default()),
             rooms: Arc::new(rooms::RoomHub::default()),
+            local_socket: Default::default(),
+            crew_launches: Default::default(),
             room_turn_cap: 0,
             phone: Arc::new(phone::PhoneAccess::load(None)),
             phone_server: Arc::new(Mutex::new(None)),
@@ -321,6 +328,7 @@ impl Daemon {
     /// this machine's own clients (who must present the local key, when one is
     /// set) and, from other machines, only the token-checked peer protocol.
     pub fn serve(&self, listener: TcpListener) -> Result<()> {
+        let _ = self.local_socket.set(listener.local_addr()?);
         self.accept(listener, false)
     }
 
@@ -551,6 +559,19 @@ impl Daemon {
                 wait,
                 timeout,
             } => text_or_err(self.room_send(&me, &text, &room, to.as_deref(), wait, timeout)),
+            Request::RoomHandoff {
+                me,
+                room,
+                to,
+                question,
+                context,
+            } => text_or_err(self.room_handoff(&me, &room, &to, &question, &context)),
+            Request::RoomHandoffResult {
+                me,
+                room,
+                id,
+                timeout,
+            } => text_or_err(self.room_handoff_result(&me, &room, &id, timeout)),
             Request::RoomPlan { me, room, tasks } => {
                 text_or_err(self.room_plan(&me, &room, &tasks))
             }
@@ -574,7 +595,55 @@ impl Daemon {
             Request::RoomGather { me, room, timeout } => {
                 text_or_err(self.room_gather(&me, &room, timeout))
             }
+            Request::ProjectSubagents { room, index } => {
+                self.project_subagents(&room, index).unwrap_or_else(err)
+            }
             Request::RoomTasks { room } => text_or_err(self.room_board(&room)),
+            Request::WorkspaceTask {
+                room,
+                title,
+                brief,
+                request_id,
+            } => self
+                .workspace_task(&room, &title, &brief, request_id.as_deref())
+                .unwrap_or_else(err),
+            Request::WorkspaceAssign {
+                room,
+                id,
+                project,
+                owner,
+                request_id,
+            } => self
+                .assign_workspace(&room, &id, project.as_deref(), &owner, &request_id)
+                .unwrap_or_else(err),
+            Request::WorkspaceReview {
+                room,
+                id,
+                project,
+                reviewer,
+                expected_head,
+                expected_base,
+                request_id,
+            } => self
+                .request_workspace_review(
+                    &room,
+                    &id,
+                    project.as_deref(),
+                    &reviewer,
+                    &expected_head,
+                    &expected_base,
+                    &request_id,
+                )
+                .unwrap_or_else(err),
+            Request::TaskChanges {
+                room,
+                id,
+                project,
+                create,
+                open,
+            } => self
+                .task_changes(&room, &id, project.as_deref(), create, open)
+                .unwrap_or_else(err),
             Request::RoomWorktree {
                 me,
                 room,
@@ -604,17 +673,52 @@ impl Daemon {
                 text_or_err(self.room_release(&me, paths.as_deref()))
             }
             Request::RoomPost {
+                task_id,
                 room,
                 text,
                 to,
                 author,
             } => self
-                .room_post_human(&room, &text, to.as_deref(), author.as_deref())
+                .room_post_human_scoped(
+                    &room,
+                    &text,
+                    to.as_deref(),
+                    author.as_deref(),
+                    task_id.as_deref(),
+                )
                 .map(|id| Response::RoomPosted { id })
+                .unwrap_or_else(err),
+            Request::TaskMessages {
+                room,
+                task_id,
+                before,
+                limit,
+            } => self
+                .read_lock()
+                .task_messages(
+                    &rooms::room_id(&room),
+                    &task_id,
+                    before,
+                    limit.clamp(1, 500),
+                )
+                .map(|messages| Response::RoomMessages { messages })
                 .unwrap_or_else(err),
             Request::Rooms => self
                 .room_views()
                 .map(|rooms| Response::Rooms { rooms })
+                .unwrap_or_else(err),
+            Request::RoomMessagePage {
+                room,
+                before,
+                limit,
+            } => self
+                .read_lock()
+                .room_messages_before(
+                    &rooms::room_id(&room),
+                    before.unwrap_or(i64::MAX),
+                    limit.clamp(1, 500),
+                )
+                .map(|messages| Response::RoomMessages { messages })
                 .unwrap_or_else(err),
             Request::RoomMessages { room, after, limit } => {
                 let store = self.read_lock();
@@ -704,6 +808,27 @@ impl Daemon {
             Request::ThreadCreate { title, goal, cwd } => self
                 .create_thread(&title, goal.as_deref(), &cwd)
                 .unwrap_or_else(err),
+            Request::BindProjectFolder { room, project } => self
+                .crew_folder_selection(&room, &project, true)
+                .unwrap_or_else(err),
+            Request::CrewProjectFolder {
+                room,
+                project: Some(project),
+            } => self
+                .crew_folder_selection(&room, &project, false)
+                .unwrap_or_else(err),
+            Request::CrewProjectFolder {
+                room,
+                project: None,
+            } => Response::ProjectFolder {
+                folder: self
+                    .bound_crew_folder(&crate::rooms::room_id(&room))
+                    .and_then(|root| root.to_str().map(str::to_owned)),
+            },
+            Request::ChooseProjectFolder => launch::choose_project_folder()
+                .map(|folder| Response::ProjectFolder { folder })
+                .unwrap_or_else(err),
+            Request::CrewSession(request) => self.crew_session(&request).unwrap_or_else(err),
             Request::ThreadContinue {
                 id,
                 device,
@@ -720,7 +845,20 @@ impl Daemon {
             } => self
                 .move_thread(&id, device.as_deref(), to.as_deref(), tool.as_deref())
                 .unwrap_or_else(err),
-            Request::RecentFolders => self.recent_folders().unwrap_or_else(err),
+            Request::TaskGitEvidence { project, task_id } => self
+                .task_git_evidence(&project, task_id.as_deref())
+                .unwrap_or_else(err),
+            Request::GitCheckouts { known } => self.git_checkouts(&known).unwrap_or_else(err),
+            Request::GitHubRepositories { page } => {
+                git_projects::github_repositories(page.unwrap_or(1)).unwrap_or_else(err)
+            }
+            Request::GitClone { url, parent } => {
+                git_projects::clone_repository(&url, &parent).unwrap_or_else(err)
+            }
+            Request::RecentFolders => self
+                .recent_folder_paths()
+                .map(|folders| Response::Folders { folders })
+                .unwrap_or_else(err),
             Request::SetAutoStanding { on } => self.set_auto_standing(on).unwrap_or_else(err),
             Request::ThreadSummarize { id } => self
                 .summarize_thread(&id)

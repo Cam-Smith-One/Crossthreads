@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format is based on
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it reaches
 a tagged release.
 
+## Unreleased
+
+### Project backbone (daemon)
+
+This is the daemon half of the Projects work, split out of the larger draft so it can be reviewed on its own. It adds no new screens; the Projects workspace, the software factory and voice follow in later changes.
+
+- **Git projects.** Find local checkouts, list repositories from your signed-in GitHub CLI and clone one into a folder you choose. A room can be bound to a project folder.
+- **Named native crews.** Start Claude Code, Codex, Gemini CLI or Grok Build members in the bound folder with distinct names and a lead. Crossthreads registers its room connection for each tool and checks every seat before opening terminals. A member can start in standby, waiting in the room for a human.
+- **Task threads.** Messages can be posted to one task, and a task's discussion can be read on its own. Older room history can be paged.
+- **Specialist handoffs.** `crossthreads_handoff` gives one agent a question and context and returns a task ID; `crossthreads_handoff_result` collects the answer later. The MCP server now has 38 tools.
+- **Task Git evidence and commit review.** For a task's branch: the starting and current commits, changed files, a bounded patch, and the pull request's checks and comments. A review can be requested on an exact commit, and the reviewer's decision is recorded against that revision.
+- **Subagent sessions.** Index a project's local Claude Code and Codex transcripts and link child sessions to their parents.
+
 ## [0.27.0] - 2026-11-18
 
 ### Added

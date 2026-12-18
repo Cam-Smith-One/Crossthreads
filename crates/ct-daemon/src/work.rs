@@ -53,7 +53,7 @@ impl Daemon {
         Ok(Response::ThreadId { id: Some(id) })
     }
 
-    pub(crate) fn recent_folders(&self) -> Result<Response> {
+    pub(crate) fn recent_folder_paths(&self) -> Result<Vec<String>> {
         let mut sessions: Vec<ct_store::SessionRef> = self
             .read_lock()
             .threads_with_sessions(&ct_store::ThreadFilters::default())?
@@ -73,7 +73,7 @@ impl Daemon {
                 break;
             }
         }
-        Ok(Response::Folders { folders })
+        Ok(folders)
     }
 
     /// Open `tool` in a terminal to continue a thread on this computer.

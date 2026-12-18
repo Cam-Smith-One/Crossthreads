@@ -336,7 +336,9 @@ pub fn allowed(req: &Request, phone: &PhoneInfo) -> Result<(), &'static str> {
         | R::Thread { .. }
         | R::ThreadHandoff { .. }
         | R::Rooms
+        | R::TaskMessages { .. }
         | R::RoomMessages { .. }
+        | R::RoomMessagePage { .. }
         | R::RoomHistory { .. }
         | R::Saved
         | R::Resume { .. } => Ok(()),
@@ -443,6 +445,7 @@ mod tests {
         };
         assert!(allowed(&Request::Rooms, &phone).is_ok());
         let post = Request::RoomPost {
+            task_id: None,
             room: "r".into(),
             text: "hi".into(),
             to: None,
@@ -460,6 +463,47 @@ mod tests {
             &phone
         )
         .is_err());
+        assert!(allowed(
+            &Request::CrewSession(crate::protocol::CrewSessionRequest {
+                voice_standby: true,
+                expected_room: None,
+                project: "/example".into(),
+                tool: "codex".into(),
+                lead: "claude-code".into(),
+                partner: None,
+                roster: None,
+                alias: None,
+                lead_alias: None,
+                run_id: "aa001122".into(),
+                goal: "test".into(),
+                launch: true,
+            }),
+            &phone
+        )
+        .is_err());
+        let req: Request = serde_json::from_value(
+            serde_json::json!({"op":"bind_project_folder","room":"demo","project":"/example"}),
+        )
+        .unwrap();
+        assert!(allowed(&req, &phone).is_err());
+        assert!(!req.is_peer_request());
+        for req in [
+            Request::TaskGitEvidence {
+                project: "/tmp/project".into(),
+                task_id: None,
+            },
+            Request::GitCheckouts { known: vec![] },
+            Request::GitHubRepositories { page: None },
+            Request::GitClone {
+                url: "https://example.org/repo".into(),
+                parent: "/tmp".into(),
+            },
+        ] {
+            assert!(allowed(&req, &phone).is_err());
+            assert!(!req.is_peer_request());
+        }
+        assert!(allowed(&Request::ChooseProjectFolder, &phone).is_err());
+        assert!(!Request::ChooseProjectFolder.is_peer_request());
         assert!(allowed(&Request::PhonePair, &phone).is_err());
         assert!(allowed(
             &Request::SetFederationConfig {

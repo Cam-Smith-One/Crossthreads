@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod behavior;
 pub mod crew;
+pub mod reviews;
 pub mod rooms;
 mod schema;
 pub mod shared;
@@ -1398,6 +1399,19 @@ impl Store {
             ],
         )?;
         Ok(true)
+    }
+
+    /// Latest local transcript per source path in a project, for resolving native parent pointers.
+    pub fn project_agent_transcripts(
+        &self,
+        room: &str,
+    ) -> Result<Vec<(String, String, String, String)>> {
+        let mut q=self.conn.prepare("SELECT id,tool,source_path,COALESCE(title,'') FROM (
+            SELECT id,tool,source_path,title,ROW_NUMBER() OVER (PARTITION BY tool,source_path ORDER BY indexed_at DESC,id) AS rank
+            FROM conversations WHERE repo_key=?1 AND tool IN ('codex','claude-code')
+        ) WHERE rank=1 ORDER BY source_path")?;
+        let rows = q.query_map([room], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Resolve a conversation id to its stable session key, if it exists.
