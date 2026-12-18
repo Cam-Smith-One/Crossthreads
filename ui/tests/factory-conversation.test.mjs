@@ -1,0 +1,15 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {workerConsultationOpen,consultationAction} from "../src/lib/factoryConversation.ts";
+
+test("worker participation requires an opted-in live run, both exact aliases and an unexpired worker window",()=>{
+  const run={voice_handoff:true,voice_phase:"worker",voice_until:101,status:"running",record:{worker:"ada-abc",lead:"mira-abc"}};
+  assert(workerConsultationOpen(run,100000));
+  for(const change of [{voice_handoff:false},{voice_phase:"waiting_worker"},{voice_phase:"returning"},{status:"stopped"},{voice_until:null},{record:{lead:"mira"}}])
+    assert.equal(workerConsultationOpen({...run,...change},100000),false);
+  assert.equal(workerConsultationOpen(run,101000),false);
+});
+test("a standalone spoken return command is explicit; questions about returning stay questions",()=>{
+  assert.equal(consultationAction("Please return to the lead."),"return");
+  assert.equal(consultationAction("When should we return to the lead?"),"ask");
+});

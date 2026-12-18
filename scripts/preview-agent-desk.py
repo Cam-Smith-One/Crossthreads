@@ -49,6 +49,15 @@ class SampleCrew:
                     messages=len(self.messages), turns=1, max_turns=0, last_ts=self.started,
                     closed=False, claims=[], tasks=[task], asks_here=[])
 
+    def glance(self):
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3 * 3600))
+        return dict(generated_at=now, today_sessions=4, today_projects=1, week_sessions=19,
+                    providers=[dict(tool="claude-code", today_sessions=3, week_sessions=12, avg_daily_sessions=2.4,
+                                    quota=dict(used=62, limit=100, resets_at=resets, source="sample")),
+                               dict(tool="codex", today_sessions=1, week_sessions=7, avg_daily_sessions=1.1, quota=None)],
+                    fluency_overall=0, fluency_weakest=None, unresolved=0, focus=None)
+
     def rpc(self, request):
         op = request.get("op")
         if op == "room_post":
@@ -64,6 +73,11 @@ class SampleCrew:
             self.post(partner, lead, "Sample result: the open question is whether to start with voice or text.")
             self.post(lead, "you", "Sample synthesis: the crew suggests starting with text and offering voice when you want to talk. Which do you prefer?")
             return {"id": ident}
+        if op == "room_message_page":
+            before = request.get("before") or 1 << 62
+            limit = int(request.get("limit") or 100)
+            page = [m for m in self.messages if m["id"] < before and m["room"] == request.get("room")]
+            return {"messages": page[-limit:]}
         if op == "room_messages":
             after = int(request.get("after", 0))
             return {"messages": [m for m in self.messages if m["id"] > after and m["room"] == request.get("room")]}
@@ -75,6 +89,7 @@ class SampleCrew:
             "setup_status": {"setup": dict(hooks_claude=True, hooks_codex=True, mcp_claude=True, mcp_codex=True,
                                           skill_claude=True, skill_codex=True, model=True, devices=1, devices_can_message=1)},
             "weekly_review": {"markdown": "", "generated_at": ""},
+            "glance": {"glance": self.glance()},
         }
         return responses.get(op, {"type": "error", "message": "This sample supports the agent desk and room conversation. Open Crossthreads to use this feature."})
 
