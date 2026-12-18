@@ -17,21 +17,27 @@ use anyhow::{Context, Result};
 use ct_embed::Embedder;
 use ct_store::Store;
 
+mod factory;
 pub mod federation;
 pub mod fluency;
 mod git_projects;
 pub mod glance;
+mod grok_bot;
 mod http;
 pub mod insights;
 pub mod launch;
 pub mod live;
 pub mod local_auth;
+mod local_speech;
 pub mod optimize;
 pub mod pairing;
 pub mod phone;
+mod pocket_tts;
+mod project_browser;
 pub mod protocol;
 pub mod relay;
 pub mod resume;
+pub mod room_providers;
 pub mod rooms;
 pub mod schedule;
 pub mod setup;
@@ -75,6 +81,8 @@ pub struct Daemon {
     rooms: Arc<rooms::RoomHub>,
     local_socket: Arc<std::sync::OnceLock<std::net::SocketAddr>>,
     crew_launches: Arc<Mutex<launch::CrewLaunches>>,
+    bot_request: Arc<Mutex<()>>,
+    provider_turn: Arc<Mutex<()>>,
     /// Agent messages allowed per room exchange; 0 = no cap.
     room_turn_cap: i64,
     /// Paired phones and the phone listener's switch (SPEC FR-BRD-04).
@@ -114,6 +122,8 @@ impl Daemon {
             rooms: Arc::new(rooms::RoomHub::default()),
             local_socket: Default::default(),
             crew_launches: Default::default(),
+            bot_request: Default::default(),
+            provider_turn: Default::default(),
             room_turn_cap: 0,
             phone: Arc::new(phone::PhoneAccess::load(None)),
             phone_server: Arc::new(Mutex::new(None)),
@@ -599,6 +609,49 @@ impl Daemon {
                 self.project_subagents(&room, index).unwrap_or_else(err)
             }
             Request::RoomTasks { room } => text_or_err(self.room_board(&room)),
+            Request::GrokBotRoom { room, enabled } => {
+                self.grok_room(&room, enabled).unwrap_or_else(err)
+            }
+            Request::OpenProjectBrowser {
+                room,
+                task,
+                voice,
+                factory_mic,
+            } => self
+                .open_project_browser(&room, task.as_deref(), voice.as_deref(), factory_mic)
+                .unwrap_or_else(err),
+            Request::PocketTtsStatus => pocket_tts::status(),
+            Request::PocketTtsSynthesize { text, voice } => {
+                pocket_tts::synthesize(&text, voice.as_deref()).unwrap_or_else(err)
+            }
+            Request::LocalSpeechStatus => local_speech::status(),
+            Request::TranscribeLocalSpeech { wav } => {
+                local_speech::transcribe(&wav).unwrap_or_else(err)
+            }
+            Request::GrokBotStatus => self.grok_status().unwrap_or_else(err),
+            Request::GrokBotConfigure { url, bot, token } => self
+                .grok_configure(&url, &bot, token.as_deref())
+                .unwrap_or_else(err),
+            Request::GrokBotAssign {
+                room,
+                id,
+                retry,
+                request_id,
+                source_task_id,
+            } => self
+                .grok_job(
+                    &room,
+                    &id,
+                    true,
+                    retry,
+                    request_id.as_deref(),
+                    source_task_id.as_deref(),
+                )
+                .unwrap_or_else(err),
+            Request::GrokBotPoll { room, id } => self
+                .grok_job(&room, &id, false, false, None, None)
+                .unwrap_or_else(err),
+            Request::GrokBotSync => self.grok_sync().unwrap_or_else(err),
             Request::WorkspaceTask {
                 room,
                 title,
@@ -808,6 +861,35 @@ impl Daemon {
             Request::ThreadCreate { title, goal, cwd } => self
                 .create_thread(&title, goal.as_deref(), &cwd)
                 .unwrap_or_else(err),
+            Request::RoomProviderModels { provider, base_url } => self
+                .provider_models(&provider, base_url.as_deref())
+                .unwrap_or_else(err),
+            Request::RoomProviders => self.room_providers().unwrap_or_else(err),
+            Request::RoomProviderConfigure {
+                provider,
+                model,
+                base_url,
+                api_key,
+            } => self
+                .configure_provider(&provider, &model, base_url.as_deref(), api_key.as_deref())
+                .unwrap_or_else(err),
+            Request::RoomProviderTurn {
+                provider,
+                room,
+                text,
+                request_id,
+                expected_author,
+                task_id,
+            } => self
+                .provider_turn(
+                    &provider,
+                    &room,
+                    &text,
+                    &request_id,
+                    expected_author.as_deref(),
+                    task_id.as_deref(),
+                )
+                .unwrap_or_else(err),
             Request::BindProjectFolder { room, project } => self
                 .crew_folder_selection(&room, &project, true)
                 .unwrap_or_else(err),
@@ -828,6 +910,17 @@ impl Daemon {
             Request::ChooseProjectFolder => launch::choose_project_folder()
                 .map(|folder| Response::ProjectFolder { folder })
                 .unwrap_or_else(err),
+            Request::FactoryCheckouts { room, project } => {
+                self.factory_checkouts(&room, &project).unwrap_or_else(err)
+            }
+            Request::FactoryRuns { room, task, id } => self
+                .factory_runs(&room, task.as_deref(), id.as_deref())
+                .unwrap_or_else(err),
+            Request::ResumeFactoryRun { room, id } => {
+                self.resume_factory(&room, &id).unwrap_or_else(err)
+            }
+            Request::FactoryVoiceTurn(turn) => self.factory_voice_turn(turn).unwrap_or_else(err),
+            Request::StartFactoryRun(request) => self.start_factory(request).unwrap_or_else(err),
             Request::CrewSession(request) => self.crew_session(&request).unwrap_or_else(err),
             Request::ThreadContinue {
                 id,

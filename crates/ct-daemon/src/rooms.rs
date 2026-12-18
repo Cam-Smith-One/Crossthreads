@@ -259,7 +259,7 @@ impl Daemon {
                     .map(|(name, seen)| format!("{name} last spoke {}s ago", (t - seen).max(0))),
             )
             .collect();
-        let description = format!(
+        let mut description = format!(
             "Room '{}'. Agents: {}.",
             room_label(room),
             if others.is_empty() {
@@ -268,6 +268,10 @@ impl Daemon {
                 others.join(", ")
             }
         );
+        if let Some(hint) = self.grok_handoff_hint(room)? {
+            description.push(' ');
+            description.push_str(&hint);
+        }
         Ok(description)
     }
 
@@ -551,8 +555,17 @@ impl Daemon {
         Ok(format!("Released {n} claim(s)."))
     }
 
-    /// A message from the human, typed into the board, optionally scoped to
-    /// one task's thread. Returns its id.
+    /// A message from the human, typed into the board. Returns its id.
+    pub(crate) fn room_post_human(
+        &self,
+        room: &str,
+        text: &str,
+        to: Option<&str>,
+        author: Option<&str>,
+    ) -> Result<i64> {
+        self.room_post_human_scoped(room, text, to, author, None)
+    }
+
     pub(crate) fn room_post_human_scoped(
         &self,
         room: &str,

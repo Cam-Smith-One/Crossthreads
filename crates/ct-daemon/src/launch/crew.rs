@@ -405,7 +405,11 @@ impl CrewLaunches {
 
 impl Daemon {
     pub(crate) fn crew_session(&self, request: &CrewSessionRequest) -> Result<Response> {
-        let (plan, room, agent) = prepare(request)?;
+        let (mut plan, room, agent) = prepare(request)?;
+        if let (Some(prompt), Some(hint)) = (plan.prompt.as_mut(), self.grok_handoff_hint(&room)?) {
+            prompt.push('\n');
+            prompt.push_str(&hint);
+        }
         let binary = tool_available(plan.tool).with_context(|| {
             format!(
                 "Install {} on this computer first.",
