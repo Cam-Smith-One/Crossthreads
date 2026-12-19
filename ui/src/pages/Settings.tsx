@@ -1,3 +1,5 @@
+import { VoiceDeviceSettings } from "@/components/VoiceDeviceSettings";
+import {AgentVoiceSettings} from "@/components/AgentVoiceSettings";
 // Settings: Get started (what's set up on this computer and the one click or
 // command that turns on the rest), Models, Index and Help. Also the slim
 // set-up banner the Home page shows while essentials are missing.
@@ -247,7 +249,7 @@ export function SetupNudge({
         </span>
         <span className="text-muted-foreground"> · Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</span>
       </p>
-      <div className="flex items-center gap-1">
+      <div className="flex w-full items-center gap-1 pl-7 sm:w-auto sm:pl-0">
         <Button size="sm" onClick={onOpen}>
           Show me how <ArrowRight />
         </Button>
@@ -261,7 +263,7 @@ export function SetupNudge({
 
 // --- The page --------------------------------------------------------------------
 
-type Tab = "start" | "models" | "index" | "help";
+type Tab = "start" | "models" | "voices" | "index" | "help";
 
 export function SettingsPage({
   tab,
@@ -269,7 +271,7 @@ export function SettingsPage({
   go,
   onError,
 }: {
-  tab: "start" | "models" | "index" | "help";
+  tab: "start" | "models" | "voices" | "index" | "help";
   onTab: (t: string) => void;
   go: (page: string, sub?: string) => void;
   onError: (msg: string) => void;
@@ -319,6 +321,7 @@ export function SettingsPage({
         options={[
           { value: "start", label: "Get started", dot: setupLeft > 0 },
           { value: "models", label: "Models" },
+          { value: "voices", label: "Voices" },
           { value: "index", label: "Index" },
           { value: "help", label: "Help" },
         ]}
@@ -334,6 +337,7 @@ export function SettingsPage({
           onError={onError}
         />
       )}
+      {tab === "voices" && <div className="space-y-6"><VoiceDeviceSettings desktop/><AgentVoiceSettings/></div>}
       {tab === "models" && <Models onError={onError} />}
       {tab === "index" && (
         <IndexTab status={status} sessions={sessions} toolChips={toolChips} reindexing={reindexing} lastIndex={lastIndex} onReindex={runReindex} />
@@ -567,19 +571,18 @@ function GetStarted({
         </CardContent>
       </Card>
 
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-sm font-semibold">When you want more</h2>
-          <p className="text-[13px] text-muted-foreground">Optional, and you can come back to them any time.</p>
-        </div>
-        <Card className="overflow-hidden shadow-none">
+      <details className="rounded-lg border">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">
+          Optional setup <span className="ml-1 font-normal text-muted-foreground">{optional.filter(step => step.done).length} of {optional.length} complete</span>
+        </summary>
+        <Card className="overflow-hidden rounded-none border-x-0 border-b-0 shadow-none">
           <ol className="divide-y">
             {optional.map((s, i) => (
               <StepRow key={s.id} step={s} n={i + 1} />
             ))}
           </ol>
         </Card>
-      </section>
+      </details>
     </div>
   );
 }

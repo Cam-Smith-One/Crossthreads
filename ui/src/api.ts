@@ -1,3 +1,4 @@
+import type {PocketVoice} from "./lib/pocketVoices";
 // Thin client for the daemon's HTTP/JSON bridge (POST /api/rpc).
 
 export type Mode = "lexical" | "semantic" | "hybrid";
@@ -193,7 +194,7 @@ export async function redeemPairingCode(code: string, name: string): Promise<voi
   }
 }
 
-async function rpc<T>(body: unknown): Promise<T> {
+async function rpc<T>(body: unknown, signal?:AbortSignal): Promise<T> {
   let data: any;
   // In the native Tauri shell, forward through the `rpc` command (which talks
   // to the daemon over the local protocol). In a browser, POST to the HTTP
@@ -204,6 +205,7 @@ async function rpc<T>(body: unknown): Promise<T> {
     data = JSON.parse(text);
   } else {
     const res = await fetch("/api/rpc", {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -814,10 +816,10 @@ export interface ThreadDetail extends ThreadSummary {
 
 /** Threads on this device and, with federation set up, on every reachable
  * peer. `unreachable` names approved devices that didn't answer. */
-export async function getThreads(): Promise<{ threads: ThreadSummary[]; unreachable: string[] }> {
+export async function getThreads(repo?: string): Promise<{ threads: ThreadSummary[]; unreachable: string[] }> {
   const data = await rpc<{ threads: ThreadSummary[]; unreachable?: string[] }>({
     op: "threads",
-    filters: {},
+    filters: repo ? { repo } : {},
   });
   return { threads: data.threads ?? [], unreachable: data.unreachable ?? [] };
 }
@@ -1019,6 +1021,7 @@ export interface RoomView {
   max_turns: number;
   last_ts: number;
   agents: RoomAgent[];
+  agent_tools?: Record<string,string>;
   /** The latest agent message closed the exchange with DONE. */
   closed: boolean;
   claims: RoomClaim[];
@@ -1089,7 +1092,17 @@ export async function getRooms(): Promise<RoomView[]> {
   return data.rooms ?? [];
 }
 
+export async function getRoomMessagePage(room:string, before?:number, limit=80):Promise<RoomMessage[]> {
+  const data=await rpc<{messages:RoomMessage[]}>({op:"room_message_page",room,before,limit});
+  return data.messages;
+}
+
 /** Messages in a room after id `after`, oldest first. */
+export async function getTaskMessages(room: string, taskId: string, before?: number, limit = 100): Promise<RoomMessage[]> {
+  const { messages } = await rpc<{ messages: RoomMessage[] }>({ op: "task_messages", room, task_id: taskId, before, limit });
+  return messages;
+}
+
 export async function getRoomMessages(room: string, after = 0): Promise<RoomMessage[]> {
   const data = await rpc<{ messages: RoomMessage[] }>({
     op: "room_messages",
@@ -1101,9 +1114,10 @@ export async function getRoomMessages(room: string, after = 0): Promise<RoomMess
 }
 
 /** Post as the human. Agents treat these as instructions that override theirs. */
-export async function postToRoom(room: string, text: string, to?: string): Promise<number> {
+export async function postToRoom(room: string, text: string, to?: string, taskId?: string): Promise<number> {
   const data = await rpc<{ id: number }>({
     op: "room_post",
+    task_id: taskId,
     room,
     text,
     ...(to ? { to } : {}),
@@ -1121,3 +1135,225 @@ export async function getThreadHandoff(id: string, device?: string | null): Prom
   });
   return data.markdown;
 }
+
+export type CrewTool = "claude-code" | "codex" | "gemini-cli" | "grok-build";
+
+export interface CrewLaunch {
+  project: string;
+  room: string;
+  agent: string;
+  message: string;
+}
+
+/** Preflight or open a specific member of a project crew on this computer. */
+export const bindProjectFolder = (room:string,project:string) => rpc<{folder:string}>({op:"bind_project_folder",room,project});
+export const crewProjectFolder = (room:string,project?:string) => rpc<{folder:string|null}>({op:"crew_project_folder",room,project});
+
+export async function chooseProjectFolder(): Promise<string | null> {
+  const result = await rpc<{ folder: string | null }>({ op: "choose_project_folder" });
+  return result.folder;
+}
+
+export interface ProjectMember {
+  tool: CrewTool;
+  alias: string;
+  name: string;
+}
+
+export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean, expectedRoom?: string, voiceStandby = false, rejoin = false) {
+  return rpc<CrewLaunch>({
+    op: "crew_session", project, expected_room:expectedRoom, tool: member.tool, lead: lead.tool, roster,
+    alias: member.alias, lead_alias: lead.alias, goal, run_id: runId, launch, voice_standby: voiceStandby,
+    ...(rejoin ? { rejoin: true } : {}),
+  });
+}
+
+export type RoomProviderId = "openrouter" | "vercel" | "local";
+export interface RoomProvider {
+  id: RoomProviderId;
+  author: string;
+  model: string;
+  base_url: string;
+  has_key: boolean;
+  ready: boolean;
+}
+export const getRoomProviders = () => rpc<{ providers: RoomProvider[] }>({ op: "room_providers" });
+export const configureRoomProvider = (provider: RoomProviderId, model: string, base_url?: string, api_key?: string) =>
+  rpc<{ providers: RoomProvider[] }>({ op: "room_provider_configure", provider, model, base_url, api_key });
+export const sendProviderTurn = (provider: RoomProviderId, room: string, text: string, request_id: string, expected_author: string, task_id?: string) =>
+  rpc<{ room: string; author: string; user_id: number; reply_id: number; text: string }>({ op: "room_provider_turn", provider, room, text, request_id, expected_author, task_id });
+
+export const getRoomProviderModels = (provider: RoomProviderId, base_url?: string) =>
+  rpc<{ models: string[] }>({ op: "room_provider_models", provider, base_url });
+
+export const gitCheckouts = (known: string[]) =>
+  rpc<{ folders: string[] }>({ op: "git_checkouts", known });
+export const gitHubRepositories = (page: number) =>
+  rpc<{ repositories: string[] }>({ op: "github_repositories", page });
+export const cloneGitRepository = (url: string, parent: string) =>
+  rpc<{ folder: string }>({ op: "git_clone", url, parent });
+
+export interface WorkspaceReview {
+  id: string;
+  head: string;
+  base: string;
+  reviewer: string;
+  assignee: string;
+  state: "requested" | "approved" | "changes_requested";
+  response?: string | null;
+}
+
+export function assignWorkspace(room: string, task: string, project: string, owner: string, requestId: string) {
+  return rpc<TaskChanges>({op:"workspace_assign",room,id:task,project,owner,request_id:requestId});
+}
+
+export function requestWorkspaceReview(room: string, task: string, project: string, reviewer: string, head: string, base: string, requestId: string) {
+  return rpc<TaskChanges>({op:"workspace_review",room,id:task,project,reviewer,expected_head:head,expected_base:base,request_id:requestId});
+}
+export interface TaskChanges {
+  dirty: boolean;
+  commit_author?: string;
+  reviews: WorkspaceReview[];
+  room: string;
+  task: RoomTask;
+  project: string | null;
+  worktree: string | null;
+  branch: string | null;
+  head: string | null;
+  base: string | null;
+  base_source: string | null;
+  files: string[];
+  diff: string;
+  truncated: boolean;
+}
+
+export function getTaskChanges(room: string, id: string, options: {project?: string; create?: boolean; open?: boolean} = {}) {
+  return rpc<TaskChanges>({op: "task_changes", room, id, ...options});
+}
+
+export function createWorkspaceTask(room: string, title: string, brief: string, requestId: string) {
+  return rpc<{task: RoomTask}>({op: "workspace_task", room, title, brief, request_id: requestId});
+}
+
+export interface TaskReviewComment {
+  id: string;
+  author: string;
+  body: string;
+  path: string | null;
+  line: number | null;
+  url: string;
+  kind: "inline" | "review" | "conversation";
+  outdated: boolean;
+}
+export interface TaskPullRequest {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  draft: boolean;
+  head_sha: string;
+  head_branch: string;
+  stale: boolean;
+  review_decision: string;
+  checks: { name: string; state: "passed" | "failed" | "pending" | "skipped" | "neutral"; url: string }[];
+  comments: TaskReviewComment[];
+}
+export interface TaskGitEvidence {
+  branch: string;
+  commit: string;
+  status: "ready" | "no_pr" | "no_git" | "no_gh" | "unavailable" | "detached";
+  message: string;
+  pr: TaskPullRequest | null;
+}
+export async function getTaskGitEvidence(project: string, taskId?: string): Promise<TaskGitEvidence> {
+  const result = await rpc<{ evidence: TaskGitEvidence }>({ op: "task_git_evidence", project, task_id: taskId });
+  return result.evidence;
+}
+
+export interface GrokBotConnection {
+  url: string;
+  bot: string;
+  author: string;
+  ready: boolean;
+  has_token: boolean;
+}
+export interface GrokBotJob {
+  id: string;
+  room: string;
+  status: "pending" | "done" | "failed" | "unconfirmed" | "unassigned";
+  message: string;
+}
+// The daemon holds one relay operation at a time. Sequence commands from this
+// desktop so its status checks cannot race an explicit dispatch.
+let grokOperations: Promise<void> = Promise.resolve();
+function grokRpc<T>(body: unknown): Promise<T> {
+  const next = grokOperations.then(() => rpc<T>(body));
+  grokOperations = next.then(() => {}, () => {});
+  return next;
+}
+export const getGrokBot = () => rpc<GrokBotConnection>({op: "grok_bot_status"});
+export const configureGrokBot = (url: string, bot: string, token?: string) =>
+  grokRpc<GrokBotConnection>({op: "grok_bot_configure", url, bot, token});
+export const assignGrokBot = (room: string, id: string, options?: {retry?: boolean; request_id?: string; source_task_id?: string}) =>
+  grokRpc<GrokBotJob>({op: "grok_bot_assign", room, id, ...options});
+export const pollGrokBot = (room: string, id: string) => grokRpc<GrokBotJob>({op: "grok_bot_poll", room, id});
+
+export const grokBotRoom = (room: string, enabled?: boolean) =>
+  grokRpc<{room: string; enabled: boolean; author: string}>({op: "grok_bot_room", room, enabled});
+
+export interface FactoryCheckout {path:string; branch:string; base:string; head:string}
+export const factoryCheckouts = (room:string,project:string) =>
+  rpc<{checkouts:FactoryCheckout[]}>({op:"factory_checkouts",room,project});
+
+export interface FactoryBrief {
+  voice_handoff?:boolean;
+  expected_base?: string;
+  expected_head?: string;
+  room: string;
+  project: string;
+  brief: string;
+  lead: string;
+  worker: string;
+  reviewer: string;
+  request_id: string;
+}
+
+export function startFactoryRun(request: FactoryBrief) {
+  return rpc<{id: string}>({op: "start_factory_run", ...request});
+}
+
+export const openProjectBrowser = (room:string,task?:string,voice?:string,factory_mic=false) => rpc<{ok:boolean}>({op:"open_project_browser",room,task,voice,factory_mic});
+export const pocketTtsStatus = (signal?:AbortSignal) => rpc<{available:boolean}>({op:"pocket_tts_status"},signal);
+export const synthesizePocketSpeech = (text:string,signal?:AbortSignal,voice?:PocketVoice) => rpc<{wav:string}>({op:"pocket_tts_synthesize",text,voice},signal);
+export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
+export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
+
+export interface FactoryRecord {
+  lead:string; worker:string; reviewer:string; result?:string|null; head?:string|null;
+  verdict?:string|null; review_text?:string|null; acknowledged:boolean; url?:string|null; checks:string[];
+}
+export interface FactoryRunSummary {
+  voice_handoff?:boolean;
+  voice_phase?:string|null;
+  voice_greeting?:string|null;
+  voice_until?:number|null;
+  record?:FactoryRecord|null;
+  id:string;
+  task?:string|null;
+  status:"running"|"stopped"|"finished";
+  brief:string;
+}
+export const factoryRuns = (room:string,task?:string,id?:string,signal?:AbortSignal) => rpc<{runs:FactoryRunSummary[]}>({op:"factory_runs",room,task,id},signal);
+export const factoryVoiceTurn = (room:string,id:string,task:string,action:"ask"|"return",text:string,request_id:string) => rpc<{id:string}>({op:"factory_voice_turn",room,id,task,action,text,request_id});
+export const resumeFactoryRun = (room:string,id:string) => rpc<{id:string}>({op:"resume_factory_run",room,id});
+
+export interface ProjectSubagent {
+  id: string;
+  title: string;
+  tool: string;
+  parent: string;
+  parent_id: string | null;
+  parent_title: string | null;
+}
+export const getProjectSubagents = (room: string, signal?: AbortSignal, index = false) =>
+  rpc<{ agents: ProjectSubagent[] }>({op: "project_subagents", room, index}, signal);

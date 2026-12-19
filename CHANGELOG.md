@@ -7,16 +7,24 @@ a tagged release.
 
 ## Unreleased
 
-### Project backbone (daemon)
+### Software factory
 
-This is the daemon half of the Projects work, split out of the larger draft so it can be reviewed on its own. It adds no new screens; the Projects workspace, the software factory and voice follow in later changes.
+- **One app shell.** Every page shares one sidebar (New task, Search, then each project with its task threads nested under it, then Activity, Insights and Devices, with Settings, theme and usage in the footer) and a slim top bar with the project switcher, global search (press **/**) and this device. Recorded sessions moved to the project's side panel. Toasts appear at the top right.
+- **See who's in the room.** A presence strip under the project title shows each agent's provider, whether it is speaking, working, listening or away, the files it has claimed and a quota warning. Click an agent to address your next message to it. Messages show one provider avatar per sender, name the recipient only when it isn't you, and highlight messages addressed to you. Runs of agent-to-agent messages collapse into one line ("Claude and Codex · 4 messages between agents").
+- **A flat composer.** The composer looks the same in chat, voice and factory work: a **+** menu (attach, start a factory run, new task thread, read replies aloud, save draft), a popover recipient picker that also recognises a name at the start of your message, dictation, and a **Voice** toggle. Voice mode shows one slim bar with who is speaking, the level, **Switch**, **Mute** and **End**. Type **/factory**, **/task**, **/goal**, **/plan** or **/review** for commands; **/factory** posts a factory card into the thread. Speech service and voice output moved to **Settings → Voices**, beside each agent's Pocket TTS voice.
+- **Provider usage.** The usage chip in the sidebar footer shows the tightest provider quota, with sessions today and this week for each tool.
 
-- **Git projects.** Find local checkouts, list repositories from your signed-in GitHub CLI and clone one into a folder you choose. A room can be bound to a project folder.
-- **Named native crews.** Start Claude Code, Codex, Gemini CLI or Grok Build members in the bound folder with distinct names and a lead. Crossthreads registers its room connection for each tool and checks every seat before opening terminals. A member can start in standby, waiting in the room for a human.
-- **Task threads.** Messages can be posted to one task, and a task's discussion can be read on its own. Older room history can be paged.
-- **Specialist handoffs.** `crossthreads_handoff` gives one agent a question and context and returns a task ID; `crossthreads_handoff_result` collects the answer later. The MCP server now has 38 tools.
-- **Task Git evidence and commit review.** For a task's branch: the starting and current commits, changed files, a bounded patch, and the pull request's checks and comments. A review can be requested on an exact commit, and the reviewer's decision is recorded against that revision.
-- **Subagent sessions.** Index a project's local Claude Code and Codex transcripts and link child sessions to their parents.
+- **Hands-free factory calls.** Confirm the readback by voice, switch from the lead to the named worker, and return to the lead to continue toward review and a draft PR. The associated task thread shows the commit, review and publication evidence.
+- **Local voice output.** Use Pocket TTS for agent replies on macOS. Preview the voice from the composer and choose microphone transcription separately. The factory call controls its own playback to avoid reading the same reply twice.
+
+- **Run from the composer.** In Projects choose **Factory run**, dictate or type a brief, choose the published checkout and confirm draft publication. Claude Code delegates to Codex in a task worktree. A separate Claude Code reviewer checks the commit. After approval, the original lead collects the result and invokes the project checks and draft publication tool. The project conversation records the task, decision, checks and GitHub link. This workflow uses signed-in Claude Code, Codex and GitHub CLIs and Python 3 on the desktop. Documentation changes receive scoped checks. Other changes require supported project checks in a local sandbox.
+- **Work across project conversations.** Keep task tabs open, resume the last conversation from the project sidebar, and view task changes beside chat. The composer adapts the open-source [BB prompt box](https://github.com/get-bb/bb/tree/feac1ee3f2bd688486932c96b30e91faefe5bd5f/plugins/composer) for project messaging and factory work.
+
+- **Projects and named teams.** Connect a local checkout or clone a repository from your signed-in GitHub account. Choose your lead and teammates from Claude Code, Codex, Gemini CLI and Grok Build. Keep their native connectors and permissions. Address them by the same names in project conversations and voice sessions.
+- **Live handoffs.** Follow a task from the lead to its assignee and back. Give parallel tasks separate Git worktrees. Open the handoff review to inspect the branch, changes, pull request and checks, then discuss a specific diff or review comment with a teammate.
+- **Commit review.** Request a decision on an exact commit and record the reviewer’s answer against that revision. Editing or advancing the branch distinguishes the earlier decision from the current working copy.
+- **Model and bot participation.** Connect OpenRouter, Vercel AI Gateway, a local compatible model or a named Grok Bot. A project's opt-in relay forwards new tasks addressed to its bot and returns the answer by task ID. The desktop daemon recovers pending work across restarts.
+- **Project Desk.** Light and dark themes, an expandable project sidebar, scoped drafts and optional calls for blocked work or failing checks. From the source checkout, launch [Open Project Desk](scripts/Open%20Project%20Desk.command).
 
 ## [0.27.0] - 2026-11-18
 

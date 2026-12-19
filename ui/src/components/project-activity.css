@@ -1,0 +1,30 @@
+.agent-activity {min-width:0;max-width:64ch;margin:3px 0;padding:6px 0 6px 13px;border-left:2px solid hsl(var(--border));color:hsl(var(--foreground))}
+.agent-activity-heading,.agent-activity-meta,.agent-activity-meta a,.agent-activity-meta code,.agent-activity summary,.agent-activity-checks li {display:flex;align-items:center;gap:6px}
+.agent-activity-heading {font-size:13px}
+.agent-activity-heading svg {color:hsl(var(--primary))}
+.agent-activity[data-state="done"] .agent-activity-heading svg,.agent-activity-checks li svg {color:light-dark(#146c43,#84d7a4)}
+.agent-activity[data-state="blocked"] .agent-activity-heading svg {color:hsl(var(--destructive))}
+.agent-activity-summary {margin:4px 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.agent-activity-meta {flex-wrap:wrap;margin-top:5px;gap:10px;font-size:12px}
+.agent-activity-meta a,.agent-activity-output a,.agent-activity-summary a {color:hsl(var(--primary));text-decoration:underline;text-underline-offset:2px}
+.agent-activity-meta code,.agent-activity summary {font-size:11px;color:hsl(var(--muted-foreground))}
+.agent-activity summary {cursor:pointer;width:fit-content;min-height:26px;list-style:none}
+.agent-activity summary::-webkit-details-marker {display:none}
+.agent-activity details[open] > summary .lucide-chevron-right {transform:rotate(90deg)}
+.agent-activity-checks ul {padding:0 0 4px 4px;list-style:none}
+.agent-activity-checks li {font-size:12px;padding:2px 0}
+.agent-activity-output > div {overflow:auto;max-height:20rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.55;background:hsl(var(--muted));border-radius:6px;padding:9px}
+.project-activity-group {margin:5px 0 5px 38px;color:hsl(var(--muted-foreground));min-width:0}
+.project-activity-group > summary {list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:30px;width:fit-content;max-width:100%;padding:2px 6px;border-radius:5px;font-size:12px}
+.project-activity-group > summary:hover {background:hsl(var(--muted));color:hsl(var(--foreground))}
+.project-activity-group > summary::-webkit-details-marker {display:none}
+.project-activity-group[open] > summary .activity-toggle {transform:rotate(90deg)}
+.project-activity-group summary strong {font-weight:550}
+.project-activity-group summary small,.activity-route {font-size:11px}
+.activity-route {display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap}
+.activity-route img {width:12px;height:12px}
+.activity-group-steps {position:relative;margin:4px 0;padding:0 8px 0 12px}
+/* From BB's timeline-nested-group-line.ts, MIT. Preserve the left edge through nested activity. */
+.activity-group-steps::before {content:"";position:absolute;pointer-events:none;top:0;bottom:4px;left:5px;width:1px;background:hsl(var(--border))}
+.activity-group-steps .project-message {margin-top:6px;margin-bottom:6px}
+@media(max-width:600px){.project-activity-group{margin-left:8px}}

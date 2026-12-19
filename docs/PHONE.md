@@ -6,7 +6,7 @@ It works anywhere your phone can reach your Tailscale network, with nothing in
 between: no hosted relay, no account, no app to install.
 
 <p align="center">
-  <img src="../.github/assets/screenshot-phone.png" alt="The board on a phone" width="300" />
+  <img src="../.github/assets/screenshot-phone.png" alt="Activity on a phone" width="300" />
 </p>
 
 ## What you need
