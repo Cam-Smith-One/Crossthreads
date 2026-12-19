@@ -184,6 +184,38 @@ CREATE TABLE IF NOT EXISTS room_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_room_messages_room ON room_messages(room, id);
 
+-- Local provider preferences and idempotent receipts. Never store API keys here.
+CREATE TABLE IF NOT EXISTS room_provider_config (
+    provider TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    stored_key INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS grok_room_routing (
+    room TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    enabled_at INTEGER NOT NULL,
+    existing_tasks INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grok_payloads (
+    remote_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    brief TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grok_jobs (
+    task TEXT PRIMARY KEY,
+    room TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT NOT NULL,
+    source_task TEXT NOT NULL,
+    retry_request TEXT NOT NULL,
+    polled INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS grok_pending ON grok_jobs(status, polled);
 CREATE TABLE IF NOT EXISTS workspace_reviews (
     id TEXT PRIMARY KEY,
     room TEXT NOT NULL,
@@ -224,6 +256,13 @@ CREATE TABLE IF NOT EXISTS room_task_posts (
     PRIMARY KEY(task_id,message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_room_task_posts_message ON room_task_posts(message_id);
+CREATE TABLE IF NOT EXISTS room_provider_turns (
+    request_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
+    reply_id INTEGER NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_provider_turn_reply ON room_provider_turns(reply_id);
 
 -- Who has taken part in a room, how far each has read, and (when a hook has
 -- told us) which session each one is.

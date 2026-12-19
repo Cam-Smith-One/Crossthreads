@@ -610,6 +610,7 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "toml_edit",
+ "ureq 2.12.1",
  "url",
 ]
 

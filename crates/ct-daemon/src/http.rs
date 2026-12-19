@@ -381,7 +381,7 @@ fn secure(mut resp: Response<std::io::Cursor<Vec<u8>>>) -> Response<std::io::Cur
         ("Cross-Origin-Resource-Policy", "same-origin"),
         (
             "Permissions-Policy",
-            "camera=(), microphone=(), geolocation=()",
+            "camera=(), microphone=(self), geolocation=()",
         ),
         ("Cache-Control", "no-store"),
         (

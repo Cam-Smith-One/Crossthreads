@@ -47,6 +47,22 @@ pub struct CrewSessionRequest {
     pub lead_alias: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FactoryRequest {
+    // Omit an unset option to preserve request identity for older saved runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_handoff: bool,
+    pub expected_head: Option<String>,
+    pub expected_base: Option<String>,
+    pub room: String,
+    pub project: String,
+    pub brief: String,
+    pub lead: String,
+    pub worker: String,
+    pub reviewer: String,
+    pub request_id: String,
+}
+
 /// A request from a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -490,6 +506,45 @@ pub enum Request {
         #[serde(default = "default_room_wait")]
         timeout: u64,
     },
+    GrokBotRoom {
+        room: String,
+        enabled: Option<bool>,
+    },
+    LocalSpeechStatus,
+    PocketTtsStatus,
+    PocketTtsSynthesize {
+        text: String,
+        voice: Option<String>,
+    },
+    OpenProjectBrowser {
+        #[serde(default)]
+        factory_mic: bool,
+        room: String,
+        task: Option<String>,
+        voice: Option<String>,
+    },
+    TranscribeLocalSpeech {
+        wav: String,
+    },
+    GrokBotStatus,
+    GrokBotConfigure {
+        url: String,
+        bot: String,
+        token: Option<String>,
+    },
+    GrokBotAssign {
+        room: String,
+        id: String,
+        #[serde(default)]
+        retry: bool,
+        request_id: Option<String>,
+        source_task_id: Option<String>,
+    },
+    GrokBotPoll {
+        room: String,
+        id: String,
+    },
+    GrokBotSync,
     /// Create an unassigned user task for this room.
     WorkspaceTask {
         room: String,
@@ -712,8 +767,42 @@ pub enum Request {
         project: Option<String>,
     },
     ChooseProjectFolder,
+    RoomProviders,
+    RoomProviderModels {
+        provider: String,
+        base_url: Option<String>,
+    },
+    RoomProviderConfigure {
+        provider: String,
+        model: String,
+        base_url: Option<String>,
+        api_key: Option<String>,
+    },
+    RoomProviderTurn {
+        provider: String,
+        room: String,
+        text: String,
+        request_id: String,
+        expected_author: Option<String>,
+        task_id: Option<String>,
+    },
     /// Check or open one member of an interactive local crew.
     CrewSession(CrewSessionRequest),
+    StartFactoryRun(FactoryRequest),
+    FactoryVoiceTurn(crate::factory::VoiceTurn),
+    FactoryRuns {
+        room: String,
+        task: Option<String>,
+        id: Option<String>,
+    },
+    ResumeFactoryRun {
+        room: String,
+        id: String,
+    },
+    FactoryCheckouts {
+        room: String,
+        project: String,
+    },
     /// Open a terminal on this computer running `tool` (`claude-code` or
     /// `codex`) to continue a thread: resuming its latest session when that
     /// was here in the same tool (unless `fresh`), else a new session briefed
@@ -890,6 +979,19 @@ pub enum Response {
     Version {
         version: String,
     },
+    RoomProviderModels {
+        models: Vec<String>,
+    },
+    RoomProviders {
+        providers: Vec<crate::room_providers::ProviderStatus>,
+    },
+    RoomProviderTurn {
+        room: String,
+        author: String,
+        user_id: i64,
+        reply_id: i64,
+        text: String,
+    },
     #[serde(rename = "github_repositories")]
     GitHubRepositories {
         repositories: Vec<String>,
@@ -906,8 +1008,50 @@ pub enum Response {
         agent: String,
         message: String,
     },
+    FactoryCheckouts {
+        checkouts: Vec<crate::factory::FactoryCheckout>,
+    },
+    FactoryRuns {
+        runs: Vec<crate::factory::FactorySummary>,
+    },
+    FactoryRun {
+        id: String,
+    },
     WorkspaceTask {
         task: ct_store::RoomTask,
+    },
+    GrokBotRoom {
+        room: String,
+        enabled: bool,
+        author: String,
+    },
+    LocalSpeechStatus {
+        available: bool,
+    },
+    PocketTtsStatus {
+        available: bool,
+    },
+    PocketTtsAudio {
+        wav: String,
+    },
+    LocalSpeechTranscript {
+        text: String,
+    },
+    GrokBotStatus {
+        url: String,
+        bot: String,
+        author: String,
+        ready: bool,
+        has_token: bool,
+    },
+    GrokBotJob {
+        id: String,
+        room: String,
+        status: String,
+        message: String,
+    },
+    GrokBotSync {
+        id: Option<String>,
     },
     ProjectSubagents {
         agents: Vec<crate::subagents::Agent>,

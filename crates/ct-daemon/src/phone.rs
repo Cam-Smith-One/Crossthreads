@@ -455,6 +455,19 @@ mod tests {
         phone.can_post = true;
         assert!(allowed(&post, &phone).is_ok());
         assert!(allowed(&Request::Reindex, &phone).is_err());
+        assert!(allowed(&Request::GrokBotStatus, &phone).is_err());
+        assert!(allowed(&Request::GrokBotSync, &phone).is_err());
+        assert!(allowed(
+            &Request::GrokBotAssign {
+                room: "r".into(),
+                id: "tk_1".into(),
+                retry: false,
+                request_id: None,
+                source_task_id: None
+            },
+            &phone
+        )
+        .is_err());
         assert!(allowed(
             &Request::RoomLaunch {
                 id: "tk_1".into(),
@@ -481,12 +494,17 @@ mod tests {
             &phone
         )
         .is_err());
-        let req: Request = serde_json::from_value(
+        for op in [
             serde_json::json!({"op":"bind_project_folder","room":"demo","project":"/example"}),
-        )
-        .unwrap();
-        assert!(allowed(&req, &phone).is_err());
-        assert!(!req.is_peer_request());
+            serde_json::json!({"op":"room_providers"}),
+            serde_json::json!({"op":"room_provider_models","provider":"local"}),
+            serde_json::json!({"op":"room_provider_configure","provider":"local","model":"test"}),
+            serde_json::json!({"op":"room_provider_turn","provider":"local","room":"r","text":"hi","request_id":"00000001"}),
+        ] {
+            let req: Request = serde_json::from_value(op).unwrap();
+            assert!(allowed(&req, &phone).is_err());
+            assert!(!req.is_peer_request());
+        }
         for req in [
             Request::TaskGitEvidence {
                 project: "/tmp/project".into(),
