@@ -58,15 +58,15 @@ Try the Bot relay locally from the checkout with `python3 scripts/grok-bot.py se
 
 ## Working with a lead agent
 
-In an existing project, choose **Connect agents** in the header. To start a new project, use **Home → Connect a project**. Choose an existing checkout, browse repositories accessible to your signed-in GitHub CLI, clone a Git URL, or enter a local folder. Cloning creates a checkout under the parent folder you choose.
+In an existing project, choose **Connect agents** in the header. To start a new project, use the **+** beside **Projects** in the sidebar (or **Connect a project** on **Activity**). Choose an existing checkout, browse repositories accessible to your signed-in GitHub CLI, clone a Git URL, or enter a local folder. Cloning creates a checkout under the parent folder you choose.
 
 Add the agents you want and give each a distinct name. You can start with one agent, use several instances of the same CLI, or mix Claude Code, Codex, Gemini CLI and Grok Build. Choose who leads and give them a first assignment. Crossthreads checks every seat before opening terminals. Complete project-trust and tool prompts there.
 
 The crew receipt shows when each terminal opens, when its agent joins, and when it is listening. The provider icon beside a name identifies the CLI or gateway that runs it. During a voice session, say “switch to Béa” to speak to that agent. You can rename agents in the room. Names and project crew preferences are saved in this browser. Typed drafts stay with their room and recipient in this tab.
 
-Use **Dictate** to fill an editable message or **Discuss** to have a hands-free conversation with a listening agent. If an embedded browser stalls at microphone permission, choose **Open in system browser** in voice setup. This opens a signed-in tab at the same project and carries over the selected task and voice recipient.
+Use the microphone button to dictate an editable message, or **Voice** to have a hands-free conversation with a listening agent; each agent answers in its own voice. If an embedded browser stalls at microphone permission, choose **Open in system browser** under the microphone button. This opens a signed-in tab at the same project and carries over the selected task and voice recipient.
 
-Use **Conversations** to switch between project chat and task discussions. Expand **Recorded sessions** to browse local CLI threads. Click a progress row to read the individual handoff messages. A task’s **Run record** shows the implementation, review, lead acknowledgement, and any draft PR that the factory recorded. Scroll up to read earlier events while the live conversation continues.
+Each project's chat and task threads are listed under it in the sidebar. Recorded local CLI sessions are in the **Sessions** tab of the project's **Details** panel. Messages between agents fold into one line; click it, or a progress row, to read the individual handoff messages. A task’s **Run record** shows the implementation, review, lead acknowledgement, and any draft PR that the factory recorded. Scroll up to read earlier events while the live conversation continues.
 
 In **Team → Subagent sessions**, choose **Index project sessions** to discover local Claude Code and Codex parent and child transcripts for the repository. Open either transcript to follow the delegated work. Address live project participants through the composer. A native child appears in the recipient picker only if it has separately joined the project.
 
@@ -84,7 +84,7 @@ From a source checkout on macOS, open [Open Project Desk.command](scripts/Open%2
 
 For an existing room, open **Home → Brief a lead**, choose a room and its listening lead, and describe the outcome you want. For example, ask Claude to coordinate Codex and Grok on a release review. Each specialist can receive a separate question and return its result to Claude. When you start from a fresh project, choose **My agent’s chat** to copy the brief into a connected agent.
 
-In a project, choose **Discuss → Open factory call → Start hands-free call**. Speak your brief, listen to the proposed PR destination, and say **“confirm factory run”** to start. When the implementing worker is ready, say **“switch to Codex”** or use its chosen name. Pause after each question to hear the answer. Say **“back to Claude”** to return the conversation to the original lead. The task thread shows the independent review, checks and draft PR. **End call** releases the microphone.
+In a project, type **/factory** (or choose **Start factory run** from the composer's **+** menu), then select **Start by voice** on the factory card. Speak your brief, listen to the proposed PR destination, and say **“confirm factory run”** to start. When the implementing worker is ready, say **“switch to Codex”** or use its chosen name. Pause after each question to hear the answer. Say **“back to Claude”** to return the conversation to the original lead. The task thread shows the independent review, checks and draft PR. **End call** releases the microphone.
 
 For local speech output on macOS, open [Start local voice.command](scripts/Start%20local%20voice.command). On the first launch it downloads Kyutai’s standalone Pocket TTS binary and English speech model. Keep the voice server window open. Open **Settings → Voices** to assign and preview Pocket TTS voices for project participants and factory roles. In the same tab, set **Voice output** to **Pocket TTS**. Speech generation runs on this computer. The **Speech service** setting controls transcription of your own voice. See the [hands-free factory walkthrough](docs/FACTORY_CALL.md) for microphone setup, spoken handoffs and the evidence to look for before publishing.
 
@@ -254,30 +254,30 @@ On top of the same index: **Ask** a question and get a cited answer from your ow
 
 ## 📸 Screenshots
 
-**Project workspace and factory composer** with a sample crew. The [walkthrough](docs/FACTORY_CALL.md) shows where to follow the handoff and review.
+**Project room** with a sample crew: the sidebar with threads under each project, the presence strip and agent chatter collapsed into one line. The [walkthrough](docs/FACTORY_CALL.md) shows where to follow the handoff and review.
 
 <img src=".github/assets/screenshot-factory-composer.png" alt="Project conversation on desktop" width="69%" />
-<img src=".github/assets/screenshot-factory-mobile.png" alt="Project conversation and factory composer on mobile" width="23%" />
+<img src=".github/assets/screenshot-factory-mobile.png" alt="Project conversation on mobile" width="23%" />
 
-<img src=".github/assets/screenshot-agent-desk-dark.png" alt="Agent Desk in dark mode" width="68%" />
+<img src=".github/assets/screenshot-agent-desk-dark.png" alt="Activity (Agent desk) in dark mode" width="68%" />
 
 ### Thread board and setup
 
 <div align="center">
-<img src=".github/assets/screenshot-dark.png" alt="The board in dark mode" width="48%" />
-<img src=".github/assets/screenshot-light.png" alt="The board in light mode" width="48%" />
-<br/><sub>The board: threads by repository, across tools, with suggested links to review.</sub>
+<img src=".github/assets/screenshot-dark.png" alt="A project room in dark mode" width="48%" />
+<img src=".github/assets/screenshot-light.png" alt="Activity: threads by repository, in light mode" width="48%" />
+<br/><sub>A project room in dark mode, and Activity: threads by repository, across tools.</sub>
 <br/><br/>
-<img src=".github/assets/screenshot-thread.png" alt="A thread with Pick this up: copy resume command or copy handoff" width="48%" />
-<img src=".github/assets/screenshot-rooms.png" alt="The Rooms view: Claude and Codex handing work to each other" width="48%" />
-<br/><sub>A thread with <i>Pick this up</i>, and a room where Claude and Codex hand work back and forth.</sub>
+<img src=".github/assets/screenshot-thread.png" alt="A thread: where it stands, notes and its sessions" width="48%" />
+<img src=".github/assets/screenshot-rooms.png" alt="A project room with the exchange between Claude and Codex expanded" width="48%" />
+<br/><sub>A thread with where it stands, notes and sessions, and a room where Claude and Codex hand work back and forth.</sub>
 <br/><br/>
 <img src=".github/assets/screenshot-setup.png" alt="Settings, Get started: what's set up and the command for each missing step" width="72%" />
 <br/><sub>Settings → Get started: what's already set up on this computer, and the one command for each missing step.</sub>
 <br/><br/>
-<img src=".github/assets/screenshot-phone.png" alt="The board on a phone, read-only" width="24%" />
-<img src=".github/assets/screenshot-phone-pairing.png" alt="Settings, Phone: pair a phone with a QR code" width="60%" />
-<br/><sub>The board on a phone, and pairing one from Devices → Phones.</sub>
+<img src=".github/assets/screenshot-phone.png" alt="Activity on a phone" width="24%" />
+<img src=".github/assets/screenshot-phone-pairing.png" alt="Devices, Phones: pair a phone with a QR code" width="60%" />
+<br/><sub>Activity on a phone, and pairing one from Devices → Phones.</sub>
 </div>
 
 ## 🧰 Set up

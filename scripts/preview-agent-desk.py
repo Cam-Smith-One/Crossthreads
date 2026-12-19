@@ -15,6 +15,16 @@ CREW = ("Claude", "Codex", "Grok")
 SAMPLE = "Sample workspace · scripted agents"
 
 
+def sample_qr(url):
+    """A QR code for the sample pairing link, when the optional qrcode package is installed."""
+    try:
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return None
+    return qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage).to_string(encoding="unicode")
+
+
 class SampleCrew:
     def __init__(self):
         self.started = int(time.time())
@@ -49,6 +59,21 @@ class SampleCrew:
                     messages=len(self.messages), turns=1, max_turns=0, last_ts=self.started,
                     closed=False, claims=[], tasks=[task], asks_here=[])
 
+    def thread(self, ident):
+        base = next((t for t in self.threads if t["id"] == ident), None)
+        if base is None:
+            return None
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        tool = base["tools"][0]
+        sessions = [dict(conversation_id=f"{ident}-{n}", session_key=f"{ident}-{n}", tool=tool, project="~/code/sample",
+                         title=title, started_at=now, last_activity=now, branch="main", message_count=count)
+                    for n, (title, count) in enumerate([("Draft the first-run flow", 42), ("Wire the voice return to the lead", 18)])]
+        notes = [dict(id=f"{ident}-note", thread_id=ident, kind="decision", text="Start with text; offer voice when you want to talk.",
+                      author="Claude", device="Studio", created=self.started * 1000, removed=False, updated=self.started * 1000)]
+        return dict(base, message_count=60, first_activity=now, pending_suggestions=0,
+                    standing=dict(base["standing"], next="Review the onboarding copy with Codex."),
+                    sessions=sessions, links=[], suggestions=[], notes=notes, parts=[])
+
     def glance(self):
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3 * 3600))
@@ -78,6 +103,8 @@ class SampleCrew:
             limit = int(request.get("limit") or 100)
             page = [m for m in self.messages if m["id"] < before and m["room"] == request.get("room")]
             return {"messages": page[-limit:]}
+        if op == "thread":
+            return {"thread": self.thread(request.get("id"))}
         if op == "room_messages":
             after = int(request.get("after", 0))
             return {"messages": [m for m in self.messages if m["id"] > after and m["room"] == request.get("room")]}
@@ -90,6 +117,8 @@ class SampleCrew:
                                           skill_claude=True, skill_codex=True, model=True, devices=1, devices_can_message=1)},
             "weekly_review": {"markdown": "", "generated_at": ""},
             "glance": {"glance": self.glance()},
+            "phone_status": {"enabled": True, "listening": True, "url": "http://studio.local:7777", "error": None, "phones": []},
+            "phone_pair": {"code": "482913", "url": "http://studio.local:7777/pair#482-913", "qr_svg": sample_qr("http://studio.local:7777/pair#482-913"), "expires_secs": 300},
         }
         return responses.get(op, {"type": "error", "message": "This sample supports the agent desk and room conversation. Open Crossthreads to use this feature."})
 
