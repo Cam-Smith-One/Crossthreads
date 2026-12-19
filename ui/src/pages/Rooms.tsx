@@ -256,7 +256,7 @@ export function RoomsPage({
               </button>
             </div>
           </div>
-          <PresenceStrip room={current} label={label} onManage={()=>inspect("team")}/>
+          <PresenceStrip room={current} label={label} onManage={()=>inspect("team")} canStart={canManageCrew} onError={onError}/>
         </header>
         {pending > 0 && <div className="project-now">
           <ListTodo size={16}/><strong>An agent is waiting for permission to start</strong>

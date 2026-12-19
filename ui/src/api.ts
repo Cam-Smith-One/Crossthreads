@@ -1160,10 +1160,11 @@ export interface ProjectMember {
   name: string;
 }
 
-export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean, expectedRoom?: string, voiceStandby = false) {
+export function crewSession(project: string, member: ProjectMember, lead: ProjectMember, roster: ProjectMember[], goal: string, runId: string, launch: boolean, expectedRoom?: string, voiceStandby = false, rejoin = false) {
   return rpc<CrewLaunch>({
     op: "crew_session", project, expected_room:expectedRoom, tool: member.tool, lead: lead.tool, roster,
     alias: member.alias, lead_alias: lead.alias, goal, run_id: runId, launch, voice_standby: voiceStandby,
+    ...(rejoin ? { rejoin: true } : {}),
   });
 }
 

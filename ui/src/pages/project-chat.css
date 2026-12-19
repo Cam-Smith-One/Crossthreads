@@ -179,3 +179,10 @@
 .project-stream-cards:empty { display:none; }
 .project-stream-cards { margin:0 0 14px 40px; }
 @media (max-width:620px) { .project-stream-cards { margin-left:0; } }
+
+/* Start an agent that is away. */
+.ct-start-agent { display:inline-flex; align-items:center; gap:5px; flex:none; min-height:28px; padding:0 10px; border-radius:999px; background:hsl(var(--primary)); color:hsl(var(--primary-foreground)); font-size:12px; font-weight:560; }
+.ct-start-agent svg { width:12px; height:12px; }
+.ct-start-agent:hover { background:hsl(var(--primary) / .9); }
+.ct-start-agent:disabled { opacity:.7; }
+.presence-start { margin-left:-2px; }

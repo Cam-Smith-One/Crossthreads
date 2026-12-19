@@ -7,6 +7,7 @@ import { dismissFactoryCall, endFactoryCall, factoryCallSnapshot, startFactoryCa
 import { workerConsultationOpen, consultationAction } from "@/lib/factoryConversation";
 import { FactoryCard } from "./FactoryCard";
 import { Picker } from "./Picker";
+import { StartAgentButton } from "./StartAgentButton";
 import { impliedRecipient, parseSlash, slashSuggestions, SNIPPETS } from "@/lib/composerCommands";
 import { speechServicePreference } from "@/lib/speechService";
 import { PromptBox, PromptBoxActionsMenu } from "./PromptBox";
@@ -580,10 +581,17 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   const speechNotice=engine==="local" ? "On-device dictation uses this Mac’s speech model. Record up to "+localSpeechSeconds+" seconds." : "Your browser may send audio to its speech service.";
   const phaseLabel=localPhase==="requesting" ? "Waiting for microphone permission…" : localPhase==="transcribing" ? "Transcribing on this Mac…" : localPhase==="recording" ? "Recording on this Mac · up to 40 seconds" : "Listening…";
   const callHere=call.room===room.room && (!call.task || !context || call.task===context.taskId);
+  // Agents who won't read the next message: the addressed one if it's away, or
+  // everyone when nobody is listening.
+  const away = people.filter(agent => !agent.listening);
+  const unheard = consultation ? [] : target ? away.filter(agent => agent.name === target) : !available.length ? away : [];
+  const startButtons = canUseModels && unheard.slice(0, 3).map(agent =>
+    <StartAgentButton key={agent.name} room={room.room} agent={agent.name} name={agent.label} onError={setNotice} onStarted={setNotice}/>);
+  const agentProblem = !available.length || !!busyTarget;
   const voiceProblem = probingSpeech || output.status==="checking" ? "Checking voice on this device…"
     : !canDictate ? (!window.isSecureContext ? "Voice needs the desktop app, localhost or HTTPS." : "Voice input isn’t available in this browser.")
     : !output.canSpeak ? "Choose a voice output to hear replies."
-    : !available.length ? "No agent is listening right now. Start one from Crew."
+    : !available.length ? "No agent is listening right now. Start one to talk."
     : busyTarget ? label(voiceTarget)+" isn’t listening. Pick another agent." : "";
   const callState = recording ? "Listening to you" : callTurn==="playing" ? "Speaking" : callTurn==="waiting" ? label(target)+" is on it…" : callTurn==="paused" ? "Muted" : busyTarget ? "Waiting for the agent to listen" : "Your turn";
   const recipientOptions = [
@@ -622,12 +630,13 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     </section> : panel==="voice" && <section className="voice-bar" aria-label="Voice">
       <span className="voice-bar-icon"><Headphones size={15}/></span>
       <span className="voice-bar-text"><strong>Voice</strong><small>{voiceProblem || "Ready. Choose who to talk to, then start."}</small></span>
-      {!voiceProblem || busyTarget ? <>
+      {agentProblem && startButtons}
+      {!voiceProblem || (agentProblem && available.length > 0) ? <>
         {available.length>0 && <Picker label="Talk to" value={voiceListening ? voiceTarget : ""} side="top" align="end" onChange={v=>setVoiceChoice(v)}
           options={available.map(a=>({value:a.name,label:voiceName(a),detail:a.status,icon:<AgentMark agent={a.name}/>}))}>
           {voiceListening ? <><AgentMark agent={voiceTarget}/><span>{label(voiceTarget)}</span></> : <span>Choose an agent</span>}</Picker>}
         <Button type="button" size="sm" disabled={!voiceListening || sending || loading} onClick={startCall}><Mic/>Start</Button>
-      </> : <a className="voice-bar-fix" href="#/settings/voices">Fix in Settings</a>}
+      </> : !agentProblem && <a className="voice-bar-fix" href="#/settings/voices">Fix in Settings</a>}
       <button type="button" className="ct-icon-button" aria-label="Close voice" onClick={()=>setPanel(null)}><X size={15}/></button>
     </section>}
 
@@ -667,6 +676,10 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         const previous=draft.trim()?{text:draft,to:target,mode:"chat" as const}:null;
         changeRoute([...route,parked.to]);setDrafts(old=>({...old,[parked.to]:parked.text}));park(previous);
       }}><Pencil size={13}/></button><button type="button" aria-label="Remove saved draft" onClick={()=>park(null)}><Trash2 size={13}/></button></div>}
+    {unheard.length > 0 && !inCall && !(panel==="voice") && <div className="room-composer-away" role="status">
+      <span>{unheard.length === 1 ? unheard[0].label + " is away and won’t see messages until it’s started again." : "No agent is listening, so nobody will see messages until one is started again."}</span>
+      {startButtons}
+    </div>}
     <input type="file" ref={attachmentInput} accept="text/*,.md,.json,.yaml,.yml,.toml,.ts,.tsx,.js,.rs,.py,.diff,.patch" hidden onChange={e=>void attach(e.target.files)}/>
     <PromptBox editor={<>
       {mention && mentions.length>0 && <div className="room-mention-menu" role="listbox" id={panelId+"-mentions"} aria-label="Mention an agent">

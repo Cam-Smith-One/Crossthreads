@@ -30,6 +30,8 @@ class SampleCrew:
         self.started = int(time.time())
         self.messages = []
         self.next_id = 1
+        # Grok starts away, so the preview shows how to start an agent again.
+        self.listening = {"Claude", "Codex"}
         self.threads = [
             dict(id=str(i), title=title, tools=[tool], branches=["main"],
                  session_count=2, status="active", repo_label="Sample workspace",
@@ -54,7 +56,7 @@ class SampleCrew:
                     brief="Review the onboarding flow", result="Which first-run flow should we ship?",
                     created_by="Claude", owner="Codex", status="blocked", files=[],
                     created=self.started * 1000, updated=self.started * 1000, device="Studio")
-        agents = [dict(name=name, seen=int(time.time()), listening=True) for name in CREW]
+        agents = [dict(name=name, seen=int(time.time()) - (0 if name in self.listening else 1800), listening=name in self.listening) for name in CREW]
         return dict(room=ROOM, label="Sample workspace · Agent experience", agents=agents,
                     messages=len(self.messages), turns=1, max_turns=0, last_ts=self.started,
                     closed=False, claims=[], tasks=[task], asks_here=[])
@@ -103,6 +105,8 @@ class SampleCrew:
             limit = int(request.get("limit") or 100)
             page = [m for m in self.messages if m["id"] < before and m["room"] == request.get("room")]
             return {"messages": page[-limit:]}
+        if op == "crew_project_folder":
+            return {"folder": "/sample/agent-experience"}
         if op == "thread":
             return {"thread": self.thread(request.get("id"))}
         if op == "room_messages":

@@ -479,6 +479,7 @@ mod tests {
         assert!(allowed(
             &Request::CrewSession(crate::protocol::CrewSessionRequest {
                 voice_standby: true,
+                rejoin: false,
                 expected_room: None,
                 project: "/example".into(),
                 tool: "codex".into(),

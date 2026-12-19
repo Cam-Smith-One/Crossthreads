@@ -9,6 +9,7 @@ import { presence, type PresenceState } from "@/lib/presence";
 import { agentTech } from "@/lib/agentTech";
 import { useGlance } from "./UsageChip";
 import { usagePercent } from "@/lib/usage";
+import { StartAgentButton } from "./StartAgentButton";
 
 const STATE_LABEL: Record<PresenceState, string> = { speaking: "Speaking", working: "Working", listening: "Listening", away: "Away" };
 
@@ -17,8 +18,12 @@ export function addressAgent(name: string) {
   window.dispatchEvent(new CustomEvent("ct-address", { detail: name }));
 }
 
-export function PresenceStrip({ room, label, onManage }: {
+export function PresenceStrip({ room, label, onManage, canStart, onError, onStarted }: {
   room: RoomView;
+  /** Offer to start agents that are away. */
+  canStart?: boolean;
+  onError?: (message: string) => void;
+  onStarted?: (message: string) => void;
   label: (alias: string) => string;
   /** Opens the crew panel (to start or manage agents). */
   onManage?: () => void;
@@ -38,7 +43,7 @@ export function PresenceStrip({ room, label, onManage }: {
       const tool = agentTech(p.name, tools);
       const quota = glance?.providers.find(u => u.tool === tool)?.quota;
       const pct = quota ? usagePercent(quota) : null;
-      return <Tooltip key={p.name}><TooltipTrigger asChild>
+      return <React.Fragment key={p.name}><Tooltip><TooltipTrigger asChild>
         <button type="button" role="listitem" className="presence-agent" data-state={p.state}
           aria-label={`${label(p.name)}, ${STATE_LABEL[p.state].toLowerCase()}. Address your next message to ${label(p.name)}`}
           onClick={() => addressAgent(p.name)}>
@@ -51,11 +56,13 @@ export function PresenceStrip({ room, label, onManage }: {
       </TooltipTrigger><TooltipContent side="bottom" className="max-w-xs text-xs">
         <p className="font-medium">{label(p.name)} · {STATE_LABEL[p.state]}</p>
         {p.task && <p>Working on: {p.task}</p>}
-        {p.state === "away" && <p>Last seen {p.seenLabel}. Messages wait until it listens again.</p>}
+        {p.state === "away" && <p>Last seen {p.seenLabel}. It isn’t reading the room, so messages wait until it’s started again.</p>}
         {p.claims.length > 0 && <p>Editing: {p.claims.map(c => c.split("/").pop()).join(", ")}</p>}
         {pct !== null && <p>Provider usage: {pct}%</p>}
         <p className="text-muted-foreground">Click to address your next message.</p>
-      </TooltipContent></Tooltip>;
+      </TooltipContent></Tooltip>
+      {canStart && p.state === "away" && <StartAgentButton room={room.room} agent={p.name} name={label(p.name)} className="presence-start" onError={onError} onStarted={onStarted} />}
+      </React.Fragment>;
     })}
     {onManage && <button type="button" className="presence-manage" onClick={onManage}>Crew</button>}
   </div>;
