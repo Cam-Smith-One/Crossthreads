@@ -28,6 +28,7 @@ OPTIONS:
     --ui <DIR>      Static UI directory to serve over HTTP (built frontend)
     --db <PATH>     Index database path (override with CROSSTHREADS_DB)
     --no-watch      Don't start the filesystem watcher
+    --no-auto-index Start rooms without scanning session history or watching for changes
 
   Cross-device search (federation, ADR-010):
     --device-name <NAME>   This device's name in results (env CROSSTHREADS_DEVICE_NAME)
@@ -61,6 +62,7 @@ fn run() -> Result<()> {
     let mut ui: Option<PathBuf> = std::env::var_os("CROSSTHREADS_UI").map(PathBuf::from);
     let mut db: Option<PathBuf> = None;
     let mut watch = true;
+    let mut auto_index = true;
 
     let mut device_name: Option<String> = std::env::var("CROSSTHREADS_DEVICE_NAME").ok();
     let mut token: Option<String> = std::env::var("CROSSTHREADS_FED_TOKEN")
@@ -86,6 +88,7 @@ fn run() -> Result<()> {
             "--ui" => ui = Some(PathBuf::from(it.next().context("--ui needs a value")?)),
             "--db" => db = Some(PathBuf::from(it.next().context("--db needs a value")?)),
             "--no-watch" => watch = false,
+            "--no-auto-index" => auto_index = false,
             "--device-name" => {
                 device_name = Some(it.next().context("--device-name needs a value")?.clone())
             }
@@ -255,11 +258,11 @@ fn run() -> Result<()> {
     // Index in the BACKGROUND so the UI/API are reachable immediately. A large
     // first index (hundreds of sessions + embeddings) can take a while; the
     // server should come up right away and fill in as indexing progresses.
-    eprintln!(
-        "crossthreadsd: index {} (initial index running…)",
-        db_path.display()
-    );
-    {
+    if auto_index {
+        eprintln!(
+            "crossthreadsd: index {} (initial index running…)",
+            db_path.display()
+        );
         let d = daemon.clone();
         std::thread::Builder::new()
             .name("ct-initial-index".into())
@@ -281,7 +284,7 @@ fn run() -> Result<()> {
             .context("starting initial index")?;
     }
 
-    if watch {
+    if auto_index && watch {
         daemon.spawn_watcher().context("starting watcher")?;
         eprintln!("crossthreadsd: watching for session changes");
     }

@@ -296,3 +296,57 @@ fn a_room_appears_as_soon_as_an_agent_is_in_it() {
     assert_eq!(mine.messages, 1);
     assert_eq!(mine.last_ts, 200);
 }
+
+#[test]
+fn task_history_pages_exact_receipts_and_conservative_addressed_replies() {
+    let db = Store::open_in_memory().unwrap();
+    let t = db
+        .add_task(R, "First", "", "codex", &[], "lead", "local", 1)
+        .unwrap()
+        .id;
+    let post = |human: bool, text: &str, ts| {
+        db.room_post(
+            R,
+            if human { "human" } else { "codex" },
+            text,
+            Some(if human { "codex" } else { "human" }),
+            human,
+            ts,
+        )
+        .unwrap()
+    };
+    let prompt = post(true, &format!("Task {t}: ready?"), 1);
+    let answer = post(false, "Yes.", 2);
+    post(false, &format!("longer token {t}a"), 3);
+    let ids = |before, limit| {
+        db.task_messages(R, &t, before, limit)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(None, 10), vec![prompt, answer]);
+    assert_eq!(ids(Some(answer), 1), vec![prompt]);
+    db.add_task(R, "Second", "", "codex", &[], "lead", "local", 4)
+        .unwrap();
+    assert_eq!(ids(None, 10), vec![prompt]); // Ambiguous older data stays in the project.
+    db.link_task_post(&t, answer).unwrap();
+    assert_eq!(ids(None, 1), vec![answer]);
+    post(true, &format!("Follow-up on {t}"), 5);
+    let unrelated = post(false, "Unrelated update", 6);
+    for n in 0..550 {
+        post(false, "Unrelated project chatter", 1000 + n);
+    }
+    assert!(!ids(None, 12).contains(&unrelated));
+    let burst = (0..305)
+        .map(|n| post(false, &format!("Update [{t}]"), 2000 + n))
+        .collect::<Vec<_>>();
+    let newest = ids(None, 200);
+    assert_eq!(newest, burst[105..]);
+    let older = ids(Some(newest[0]), 105);
+    assert_eq!(older, burst[..105]);
+    assert!(db
+        .task_messages("different-room", &t, None, 10)
+        .unwrap()
+        .is_empty());
+}

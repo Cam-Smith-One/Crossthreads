@@ -121,6 +121,33 @@ fn new_id() -> String {
 }
 
 impl Store {
+    pub fn workspace_task_receipt(&self, room: &str, request: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT task_id FROM workspace_task_receipts WHERE room=?1 AND request_id=?2",
+                rusqlite::params![room, request],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn record_workspace_task(&self, room: &str, request: &str, task: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO workspace_task_receipts (room, request_id, task_id) VALUES (?1, ?2, ?3)",
+            rusqlite::params![room, request, task],
+        )?;
+        Ok(())
+    }
+
+    /// Commit board edits together with the room messages that deliver them.
+    pub fn crew_transaction<T>(&self, edit: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let result = edit(self)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     /// Add a task to a room's board.
     #[allow(clippy::too_many_arguments)]
     pub fn add_task(

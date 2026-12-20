@@ -97,6 +97,8 @@ fn initialize_advertises_server_and_tools() {
         "crossthreads_room_send",
         "crossthreads_room_wait",
         "crossthreads_room_history",
+        "crossthreads_handoff",
+        "crossthreads_handoff_result",
         "crossthreads_claim",
         "crossthreads_release",
     ] {
@@ -109,21 +111,75 @@ fn initialize_advertises_server_and_tools() {
         .contains("One call per turn"));
 }
 
+fn call(s: &Server, name: &str, args: serde_json::Value) -> String {
+    let resp = s
+        .handle(&json!({"jsonrpc":"2.0","id":9,"method":"tools/call",
+                "params":{"name":name,"arguments":args}}))
+        .unwrap();
+    assert_eq!(resp["result"]["isError"], false, "{resp}");
+    resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn handoff_receives_the_requested_specialists_result_with_other_work_pending() {
+    let s = server_with_daemon();
+    let assign = |to| {
+        call(
+            &s,
+            "crossthreads_handoff",
+            json!({"me":"claude","room":"demo","to":to,"question":"Which path?","context":"Use the small fixture."}),
+        )
+    };
+    let first = assign("codex");
+    let id = first
+        .split_whitespace()
+        .find(|word| word.starts_with("tk_"))
+        .unwrap();
+    assign("grok");
+    let receive = || {
+        call(
+            &s,
+            "crossthreads_handoff_result",
+            json!({"me":"claude","room":"demo","id":id,"timeout":0}),
+        )
+    };
+    assert!(receive().contains("[todo]"));
+    let inbox = call(
+        &s,
+        "crossthreads_room_wait",
+        json!({"me":"codex","room":"demo","timeout":1}),
+    );
+    assert!(inbox.contains("Use the small fixture.") && inbox.contains(id));
+    call(
+        &s,
+        "crossthreads_room_send",
+        json!({"me":"grok","room":"demo","to":"claude","text":"I have a separate question","wait":false}),
+    );
+    let answer = "Consider the migration path. ".repeat(30);
+    call(
+        &s,
+        "crossthreads_task",
+        json!({"me":"codex","room":"demo","id":id,"status":"done","result":answer}),
+    );
+    assert_eq!(
+        receive(),
+        format!("{id} [done] from codex\n{}", answer.trim())
+    );
+    let pending_message = call(
+        &s,
+        "crossthreads_room_wait",
+        json!({"me":"claude","room":"demo","timeout":1}),
+    );
+    assert!(pending_message.contains("I have a separate question"));
+    assert!(receive().contains(answer.trim()));
+}
+
 #[test]
 fn room_tools_carry_a_conversation_between_two_agents() {
     let s = std::sync::Arc::new(server_with_daemon());
-    let call = |s: &Server, name: &str, args: serde_json::Value| -> String {
-        let resp = s
-            .handle(&json!({"jsonrpc":"2.0","id":9,"method":"tools/call",
-                "params":{"name":name,"arguments":args}}))
-            .unwrap();
-        assert_eq!(resp["result"]["isError"], false, "{resp}");
-        resp["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_string()
-    };
-
     let listener = {
         let s = s.clone();
         thread::spawn(move || {

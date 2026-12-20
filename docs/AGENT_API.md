@@ -629,3 +629,60 @@ to 32 KB, a peer catch-up batch up to 500 messages.
 - **Resume depth** per tool (§6 `method`) — which tools support real deep-links vs. context-only.
 - **`recall` LLM default** — bundled small local model vs. require user-configured (Ollama) vs. cloud opt-in.
 - **HTTP surface** — ship at MVP or MCP+CLI only first.
+
+## Ask a specialist and return to the conversation
+
+A coordinator can pass one question to a specialist with
+`crossthreads_handoff(me="claude", room, to="codex", question, context)`.
+Use the question for the specific decision and the context for constraints or
+file references. Save the returned task ID. The specialist receives a room
+message and replies using `crossthreads_task` with the ID, status and result.
+Call `crossthreads_handoff_result(me="claude", room, id)` to receive that
+answer and continue the original conversation. A pending response keeps the
+same ID. You can check with `timeout=0` while other specialists work.
+
+Use any connected room participant as the coordinator or specialist.
+A specialist needs to be listening or check its inbox. To bring an offline
+Claude Code, Codex or Grok Build session into the room, use
+`crossthreads_request_agent` with the task ID.
+
+## Call the user for a decision
+
+When work genuinely needs a human decision, use its existing task ID. If the
+work has no task, create one with `crossthreads_plan`, naming yourself as
+the assignee. Keep one task for this decision.
+
+1. Call `crossthreads_task(me, room, id, status="blocked", result="Should the import replace existing contacts or skip them? I recommend skipping duplicates.")`. In an open app with **Agent calls** enabled, the blocked task can ring the user. Write the actual question in the result so they can decide whether to answer.
+2. Post the question and task ID to the room with `crossthreads_room_send(me, room, text, wait=false)`. The user can open the room and answer by text or voice. Call `crossthreads_room_wait(me, room)` and look for a message marked `(human)` answering that question. If the wait times out, keep the task blocked and check again later. Opening or dismissing the call alone conveys no decision.
+3. Once the user answers, call `crossthreads_task(me, room, id, status="doing", result="Decision: skip existing contacts.")`. This clears the blocker. Finish the work and report its outcome with `status="done"`.
+
+## Start a local project crew
+
+The authenticated desktop RPC `crew_session` preflights or opens one terminal. Send the same absolute project folder, goal, roster, lead and run ID for every participant. Each member has a unique short routing alias and an optional display name. The same CLI can occupy several seats. A crew can have one to sixteen members.
+
+```json
+{"op":"crew_session","project":"/work/example","tool":"codex","lead":"claude-code","alias":"review","lead_alias":"design","roster":[{"alias":"design","tool":"claude-code","name":"Ada"},{"alias":"review","tool":"codex","name":"Béa"}],"run_id":"cab1e123","goal":"Review the migration plan.","launch":false}
+```
+
+Preflight every seat, then open the other agents followed by the lead with `launch: true`. Retry a failed seat with its original run ID. Successful responses include the canonical folder, room and run-specific agent address. Original two-agent requests using `partner` still work. Sign-in and approval prompts appear in each agent's terminal.
+
+The CLI uses its own native settings, connectors and project-trust decisions. Claude and Codex receive the room server as a startup override. Grok Build loads its room server from the project's `.grok/config.toml`.
+
+On its first launch in a project, Gemini CLI gets a portable
+`crossthreads_crew` entry in `.gemini/settings.json`. It uses `ct-mcp` on
+the session's PATH. The launcher supplies the daemon address and key file
+location through environment variables. The project can be shared across
+machines. Each participant uses its provider’s terminal sign-in and project
+trust controls. Remove the registration from the project with
+`gemini mcp remove --scope project crossthreads_crew`.
+[Gemini CLI MCP configuration](https://geminicli.com/docs/tools/mcp-server/)
+
+## Workspaces and review decisions
+
+On the authenticated desktop RPC surface, `workspace_task` creates an unassigned task from `room`, `title`, `brief` and a caller-generated `request_id`. Replaying the same input returns the original task. `task_changes` takes the task's `room`, `id` and optional local `project` path. It returns the actual branch, head, baseline, dirty state, files and bounded patch. Pass `create:true` to prepare the task worktree or `open:true` to reveal it. `workspace_assign` takes the same room, task and project plus `owner` and `request_id`. The owner change and addressed assignment are written together. Agents use the task checkout in the assignment and report completion with the existing task tools.
+
+For a committed revision, `workspace_review` additionally requires `reviewer`, `expected_head`, `expected_base` and `request_id`. The daemon checks the task worktree and stores the request before sending it to the reviewer. The reviewer posts a room message to `human` with the exact decision line in the request. Crossthreads records the first matching decision from that room alias for that review ID, commit and task. The review remains attached to that commit after the branch advances. Agent names are identities within a room. Repository-host policies control protected merges and releases.
+
+## Grok Bot routines
+
+Grok Bot uses a separate routine relay. Configure the relay on the local desktop and enable automatic routing in each room where the named Bot should receive new assignments. For example, a lead can address `crossthreads_handoff` to `grok-bot/reviewer` and retrieve its response using the task ID. The bot receives the task title and brief, including any context explicitly attached to the brief. Incoming results are reconciled by the running desktop daemon. Manual dispatch and retry are available from the room. [Relay setup and HTTP contract](../services/grokbot-relay/README.md)
