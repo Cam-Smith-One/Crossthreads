@@ -9,7 +9,8 @@ import { presence, type PresenceState } from "@/lib/presence";
 import { agentTech } from "@/lib/agentTech";
 import { useGlance } from "./UsageChip";
 import { usagePercent } from "@/lib/usage";
-import { StartAgentButton } from "./StartAgentButton";
+import { Users } from "lucide-react";
+import { projectRoster } from "@/lib/projectRoster";
 
 const STATE_LABEL: Record<PresenceState, string> = { speaking: "Speaking", working: "Working", listening: "Listening", away: "Away" };
 
@@ -18,12 +19,8 @@ export function addressAgent(name: string) {
   window.dispatchEvent(new CustomEvent("ct-address", { detail: name }));
 }
 
-export function PresenceStrip({ room, label, onManage, canStart, onError, onStarted }: {
+export function PresenceStrip({ room, label, onManage }: {
   room: RoomView;
-  /** Offer to start agents that are away. */
-  canStart?: boolean;
-  onError?: (message: string) => void;
-  onStarted?: (message: string) => void;
   label: (alias: string) => string;
   /** Opens the crew panel (to start or manage agents). */
   onManage?: () => void;
@@ -36,15 +33,14 @@ export function PresenceStrip({ room, label, onManage, canStart, onError, onStar
     return () => window.removeEventListener("ct-voice-speaking", on);
   }, []);
   const { glance } = useGlance();
-  const people = presence(room, speaking);
-  if (!people.length) return null;
-  return <div className="presence-strip" role="list" aria-label="Agents in this project">
-    {people.map(p => {
+  const people = presence({ ...room, agents: projectRoster(room.agents) }, speaking).filter(person => person.state !== "away");
+  return <div className="presence-strip" role="group" aria-label="Agents in this project">
+    {people.slice(0, 3).map(p => {
       const tool = agentTech(p.name, tools);
       const quota = glance?.providers.find(u => u.tool === tool)?.quota;
       const pct = quota ? usagePercent(quota) : null;
-      return <React.Fragment key={p.name}><Tooltip><TooltipTrigger asChild>
-        <button type="button" role="listitem" className="presence-agent" data-state={p.state}
+      return <Tooltip key={p.name}><TooltipTrigger asChild>
+        <button type="button" className="presence-agent" data-state={p.state}
           aria-label={`${label(p.name)}, ${STATE_LABEL[p.state].toLowerCase()}. Address your next message to ${label(p.name)}`}
           onClick={() => addressAgent(p.name)}>
           <span className="presence-avatar"><AgentMark agent={p.name} /><i className="presence-dot" aria-hidden /></span>
@@ -60,10 +56,8 @@ export function PresenceStrip({ room, label, onManage, canStart, onError, onStar
         {p.claims.length > 0 && <p>Editing: {p.claims.map(c => c.split("/").pop()).join(", ")}</p>}
         {pct !== null && <p>Provider usage: {pct}%</p>}
         <p className="text-muted-foreground">Click to address your next message.</p>
-      </TooltipContent></Tooltip>
-      {canStart && p.state === "away" && <StartAgentButton room={room.room} agent={p.name} name={label(p.name)} className="presence-start" onError={onError} onStarted={onStarted} />}
-      </React.Fragment>;
+      </TooltipContent></Tooltip>;
     })}
-    {onManage && <button type="button" className="presence-manage" onClick={onManage}>Crew</button>}
-  </div>;
+    {onManage && <button type="button" className="presence-manage" onClick={onManage}><Users size={14} aria-hidden/>Team{people.length > 3 && " · +" + (people.length - 3)}</button>}
+    </div>;
 }

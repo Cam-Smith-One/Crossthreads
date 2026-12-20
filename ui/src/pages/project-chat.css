@@ -129,8 +129,7 @@
 .project-call-entry { display:block; padding:.5rem; margin-bottom:.35rem; color:hsl(var(--primary)); text-decoration:underline; text-underline-offset:3px; font-weight:550; }
 
 /* Presence strip: who is in the room, what they are doing, click to address. */
-.presence-strip { display:flex; align-items:center; gap:4px; margin-top:8px; overflow-x:auto; scrollbar-width:none; }
-.presence-strip::-webkit-scrollbar { display:none; }
+.presence-strip { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px; }
 .presence-agent { display:inline-flex; align-items:center; gap:6px; flex:none; min-height:30px; padding:2px 9px 2px 3px; border:1px solid hsl(var(--border)); border-radius:999px; background:hsl(var(--card)); font-size:12px; }
 .presence-agent:hover { background:hsl(var(--muted)); }
 .presence-agent:focus-visible { outline:2px solid hsl(var(--ring)); outline-offset:1px; }
@@ -143,12 +142,12 @@
 .presence-agent[data-state="speaking"] .presence-dot { background:hsl(var(--primary)); animation:presence-pulse 1s ease-in-out infinite; }
 .presence-agent[data-state="away"] { color:hsl(var(--muted-foreground)); }
 .presence-agent[data-state="away"] .presence-avatar { opacity:.6; }
-.presence-name { font-weight:600; }
+.presence-name { max-width:9rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
 .presence-agent > small { color:hsl(var(--muted-foreground)); font-size:11px; }
 .presence-claims::before, .presence-quota::before { content:"·"; margin-right:5px; }
 .presence-quota { color:hsl(var(--warning)) !important; font-variant-numeric:tabular-nums; }
 .presence-quota[data-high] { color:hsl(var(--destructive)) !important; }
-.presence-manage { flex:none; min-height:30px; padding:0 9px; border-radius:999px; color:hsl(var(--muted-foreground)); font-size:12px; }
+.presence-manage { display:inline-flex; align-items:center; gap:5px; flex:none; min-height:30px; padding:0 9px; border-radius:999px; color:hsl(var(--muted-foreground)); font-size:12px; }
 .presence-manage:hover { background:hsl(var(--muted)); color:hsl(var(--foreground)); }
 @keyframes presence-pulse { 50% { transform:scale(1.35); } }
 @media (prefers-reduced-motion: reduce) { .presence-agent[data-state="speaking"] .presence-dot { animation:none; } }
@@ -185,4 +184,3 @@
 .ct-start-agent svg { width:12px; height:12px; }
 .ct-start-agent:hover { background:hsl(var(--primary) / .9); }
 .ct-start-agent:disabled { opacity:.7; }
-.presence-start { margin-left:-2px; }

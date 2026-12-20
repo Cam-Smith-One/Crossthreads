@@ -1,18 +1,17 @@
 import { useConversationFeed } from "@/lib/useConversationFeed";
-import { AgentMark, AgentTools } from "@/components/AgentMark";
+import { AgentTools } from "@/components/AgentMark";
 import { ProjectCrew } from "@/components/ProjectCrew";
 // Project conversations, scoped task workspaces and their live participants.
 
 import * as React from "react";
-import { ArrowDown, AudioLines, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, Users, X } from "lucide-react";
+import { ArrowDown, AudioLines, ListTodo, MessagesSquare, PanelRightOpen, Smartphone, X } from "lucide-react";
 import { getRooms, type FactoryRunSummary, type RoomView } from "@/api";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { ProjectTimeline } from "@/components/ProjectTimeline";
-import { initials, identityTone } from "@/components/ProjectMessage";
 import "./project-chat.css";
 import { ProjectSubagents } from "@/components/ProjectSubagents";
 import { ProjectSessions } from "@/components/ProjectSessions";
-import { RoomAgentNames } from "@/components/RoomAgentNames";
+import { ProjectParticipants } from "@/components/ProjectParticipants";
 import { ModelParticipant } from "@/components/ModelParticipant";
 import { PresenceStrip } from "@/components/PresenceStrip";
 import { TaskReview } from "@/components/TaskReview";
@@ -35,14 +34,6 @@ const OPEN_MS = 2_000;
 
 function clock(ts: number): string {
   return new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
-
-function since(ts: number): string {
-  const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
 }
 
 function dayLabel(ts: number): string {
@@ -216,11 +207,8 @@ export function RoomsPage({
       <div className="project-inspector-body"><h2>{evidenceTask.title}</h2><TaskReview key={evidenceTask.id} room={current.room}
         task={evidenceTask} agents={activeAgents.map(a=>a.name)} onChanged={changed} onDiscuss={()=>setDetails(false)}/></div> :
       panel === "sessions" ? <div className="project-inspector-body"><ProjectSessions key={current.room} projectView={current} canIndex={canManageCrew} onThread={onOpenThread}/></div> :
-      panel === "team" ? <div className="project-inspector-body">          <div><h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><Users size={15}/>Participants</h3>
-            <ul className="space-y-1.5">{activeAgents.map(a=><li className="flex items-center gap-2 text-sm" key={a.name}>
-              <span className="project-avatar" data-tone={identityTone(a.name)}>{initials(label(a.name))}</span><strong><AgentMark agent={a.name}/> {label(a.name)}</strong><span className="text-xs text-muted-foreground">{a.listening ? "Listening" : "Last seen "+since(a.seen)}</span>
-            </li>)}</ul>
-            {activeAgents.length > 0 && <div className="mt-2"><RoomAgentNames room={current.room} agents={activeAgents.map(a=>({name:a.name,label:label(a.name)}))}/></div>}</div>
+      panel === "team" ? <div className="project-inspector-body">
+          <ProjectParticipants key={current.room} room={current} label={label} canStart={canManageCrew} onError={onError} onStarted={changed}/>
           {canManageCrew && <ModelParticipant room={current.room} onSaved={()=>changed()}/>}
           {canManageCrew && <div><GrokBot room={current.room} tasks={tasks} selectedTask={taskId} onChanged={changed}/></div>}
           {canManageCrew && onOpenSession && <ProjectSubagents key={current.room} room={current.room} onOpen={onOpenSession}/>}
@@ -256,7 +244,7 @@ export function RoomsPage({
               </button>
             </div>
           </div>
-          <PresenceStrip room={current} label={label} onManage={()=>inspect("team")} canStart={canManageCrew} onError={onError}/>
+          <PresenceStrip room={current} label={label} onManage={()=>inspect("team")}/>
         </header>
         {pending > 0 && <div className="project-now">
           <ListTodo size={16}/><strong>An agent is waiting for permission to start</strong>

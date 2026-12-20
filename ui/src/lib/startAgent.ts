@@ -8,6 +8,13 @@ function readTeam(path: string): SavedTeam | null {
   try { return JSON.parse(localStorage.getItem(teamKey(path)) || "null"); } catch { return null; }
 }
 
+export async function restartableAgents(room: string): Promise<Set<string>> {
+  const { folder } = await crewProjectFolder(room);
+  const team = folder ? readTeam(folder) : null;
+  if (!team || team.room !== room || !Array.isArray(team.members) || !team.members.some(member => member.alias === team.lead)) return new Set();
+  return new Set(team.members.map(member => member.alias + "-" + team.id));
+}
+
 export async function startAgent(room: string, agent: string): Promise<string> {
   const { folder } = await crewProjectFolder(room);
   const found = folder ? crewMemberFor(readTeam(folder), room, agent) : null;
