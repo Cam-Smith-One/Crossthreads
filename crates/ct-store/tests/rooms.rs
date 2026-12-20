@@ -332,12 +332,17 @@ fn task_history_pages_exact_receipts_and_conservative_addressed_replies() {
     assert_eq!(ids(None, 10), vec![prompt]); // Ambiguous older data stays in the project.
     db.link_task_post(&t, answer).unwrap();
     assert_eq!(ids(None, 1), vec![answer]);
-    post(true, &format!("Follow-up on {t}"), 5);
+    let query = post(true, &format!("Follow-up on {t}"), 5);
     let unrelated = post(false, "Unrelated update", 6);
+    let response = post(false, "Provider answer without task ID", 7);
+    db.save_provider_receipt("request", "fingerprint", query, response)
+        .unwrap();
     for n in 0..550 {
         post(false, "Unrelated project chatter", 1000 + n);
     }
-    assert!(!ids(None, 12).contains(&unrelated));
+    let messages = ids(None, 12);
+    assert!(messages.contains(&response));
+    assert!(!messages.contains(&unrelated));
     let burst = (0..305)
         .map(|n| post(false, &format!("Update [{t}]"), 2000 + n))
         .collect::<Vec<_>>();

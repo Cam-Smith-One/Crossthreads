@@ -182,14 +182,15 @@ impl Store {
             params![room, assignment.owner, task],
             |r| r.get(0),
         )?;
-        // Read only explicit candidates and their immediate replies.
-        // Apply the cursor to results, not anchors.
+        // Read only explicit candidates, their immediate replies, and receipt-linked replies.
+        // Apply the cursor to results, not anchors: a provider can answer outside the prompt's page.
         let sql = format!("WITH anchors AS MATERIALIZED (
             SELECT id FROM room_messages WHERE room=?1 AND id<?3 AND instr(text,?2)>0
             UNION SELECT message_id FROM room_task_posts WHERE task_id=?2 AND message_id<?3
         ), candidates(id,anchor,kind) AS (
             SELECT id,id,0 FROM anchors
             UNION ALL SELECT (SELECT m.id FROM room_messages m WHERE m.room=?1 AND m.id>a.id ORDER BY m.id LIMIT 1),a.id,1 FROM anchors a
+            UNION ALL SELECT p.reply_id,p.user_id,2 FROM room_provider_turns p JOIN anchors a ON a.id=p.user_id
         ) SELECT {} , c.anchor,c.kind FROM candidates c JOIN room_messages m ON m.id=c.id
           WHERE m.room=?1 AND m.id<?3 AND (c.kind=0 OR NOT EXISTS (SELECT 1 FROM room_task_posts x WHERE x.message_id=m.id AND x.task_id<>?2)) ORDER BY m.id DESC,c.kind",
             COLS.split(", ").map(|c| format!("m.{c}")).collect::<Vec<_>>().join(","));

@@ -70,8 +70,7 @@ fn write_to_keychain(s: &Secrets) -> bool {
         return false;
     };
     if s.is_empty() {
-        let _ = e.delete_credential();
-        return true;
+        return matches!(e.delete_credential(), Ok(()) | Err(keyring::Error::NoEntry));
     }
     serde_json::to_string(s)
         .ok()
@@ -98,15 +97,21 @@ pub fn get(name: &str) -> Option<String> {
 /// whether the keychain accepted the change.
 pub fn set(name: &str, value: Option<&str>) -> bool {
     with(|s| {
+        let mut next = s.clone();
         match value.map(str::trim).filter(|v| !v.is_empty()) {
             Some(v) => {
-                s.insert(name.to_string(), v.to_string());
+                next.insert(name.to_string(), v.to_string());
             }
             None => {
-                s.remove(name);
+                next.remove(name);
             }
         }
-        write_to_keychain(s)
+        if write_to_keychain(&next) {
+            *s = next;
+            true
+        } else {
+            false
+        }
     })
 }
 

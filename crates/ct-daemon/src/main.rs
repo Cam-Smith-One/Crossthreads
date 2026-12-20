@@ -295,6 +295,7 @@ fn run() -> Result<()> {
 
     // Rooms across devices: catch up with peers that may message.
     daemon.spawn_room_sync();
+    daemon.spawn_grok_bot_worker()?;
     daemon.spawn_shared_sync();
     daemon.spawn_standing_refresh();
 
