@@ -50,6 +50,7 @@ const STATUSES: ThreadStatus[] = ["active", "parked", "done"];
 /** One thread, in full: where it stands, how to continue, notes, sessions. */
 export function ThreadSheet({
   target,
+  projects,
   threads,
   devices,
   localDevice,
@@ -62,6 +63,7 @@ export function ThreadSheet({
 }: {
   /** The thread to show (from the list), or null when closed. */
   target: ThreadSummary | { id: string; device?: string | null } | null;
+  projects: { room: string; label: string }[];
   threads: ThreadSummary[];
   devices: Device[];
   localDevice?: string;
@@ -78,6 +80,8 @@ export function ThreadSheet({
   const [noteKind, setNoteKind] = useState<NoteKind>("decision");
   const [noteText, setNoteText] = useState("");
 
+  const project = projects.find(p => p.room === t?.repo_key);
+  const folders = [...new Set((t?.sessions ?? []).map(s => s.project).filter((path): path is string => !!path))];
   const related = target && "related" in target ? (target.related ?? []) : [];
   const key = target ? `${target.device ?? ""}|${target.id}` : "";
   useEffect(() => {
@@ -177,7 +181,8 @@ export function ThreadSheet({
               )}
               <SheetDescription asChild>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-medium text-foreground/80">{t.repo_label ?? "No repository"}</span>
+                  {project ? <a className="font-medium text-primary underline-offset-2 hover:underline" href={"#/rooms/" + encodeURIComponent(project.room)}
+                    title={project.room} onClick={onClose}>{project.label}</a> : <span>{t.repo_label ?? "No repository"}</span>}
                   {t.branches.length > 0 && (
                     <span className="inline-flex items-center gap-1 font-mono text-xs">
                       <GitBranch className="h-3.5 w-3.5" />
@@ -193,6 +198,10 @@ export function ThreadSheet({
                   <DeviceBadge devices={(t.devices?.length ?? 0) > 1 ? t.devices! : isRemote(t.device) ? [t.device!] : []} />
                 </div>
               </SheetDescription>
+              {folders.length > 0 && <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer">{folders.length === 1 ? "Project folder" : "Project folders"}</summary>
+                <ul className="mt-1 space-y-1">{folders.map(folder => <li key={folder} className="break-all font-mono">{folder}</li>)}</ul>
+              </details>}
               <div className="flex flex-wrap items-center gap-3">
                 {!readOnly && (
                   <ContinueMenu

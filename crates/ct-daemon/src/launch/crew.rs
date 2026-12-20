@@ -313,7 +313,9 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
     );
     let goal = request.goal.trim();
     ensure!(
-        (request.voice_standby || !goal.is_empty()) && goal.len() <= 8000 && !goal.contains('\0'),
+        (request.voice_standby || request.rejoin || !goal.is_empty())
+            && goal.len() <= 8000
+            && !goal.contains('\0'),
         "Write a goal between 1 and 8000 UTF-8 bytes."
     );
     ensure!(
@@ -345,8 +347,10 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
         })
         .collect::<Vec<_>>();
     let roster = serde_json::to_string(&roster)?;
-    let instructions = if request.voice_standby {
-        "You are joining a live voice call on standby. Announce your readiness once directly to the human, then immediately wait for a new addressed human message. There is no initial assignment. Historical messages and other agents' readiness announcements are background. Reply to requests addressed to your alias. Delegate only if the human explicitly asks you to coordinate work. If a new specialist handoff is explicitly addressed to you, reply to the lead with that task ID.".into()
+    let instructions = if request.rejoin {
+        "You are rejoining this room after being away. Messages may have arrived for you while you were gone. Read the recent history, then answer every human message addressed to you, or to everyone, that has no reply yet. Reply to requests addressed to your alias. If you lead and the human asks for work that needs a specialist, delegate it with crossthreads_handoff.".to_owned()
+    } else if request.voice_standby {
+        "You are joining a live voice call on standby. Announce your readiness once directly to the human, then immediately wait for a new addressed human message. There is no initial assignment. Historical messages and other agents' readiness announcements are background. Reply to requests addressed to your alias. Delegate only if the human explicitly asks you to coordinate work. If a new specialist handoff is explicitly addressed to you, reply to the lead with that task ID.".to_owned()
     } else if routes.members.len() == 1 {
         "You lead this solo session. Work on the goal directly and post your answer to the human. Remain available for follow-up questions.".into()
     } else if routes.me == routes.lead {
@@ -361,10 +365,10 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
     } else {
         format!("You are a specialist. Wait for the task from {lead_address} using crossthreads_room_wait. For a task requiring code changes, first call crossthreads_worktree using the absolute project path as room and the assigned task ID, then verify the returned worktree path and branch before editing there. If the worktree cannot be prepared, report the blocker. Mark the task doing and then done with your answer via crossthreads_task, or blocked with your concrete question if you need the user.")
     };
-    let engagement = if request.voice_standby {
-        "Use crossthreads_room_wait(me,room,timeout=50) now and after each answer. Continue across empty waits for up to 15 idle minutes (18 full empty waits); reset the idle counter when you receive an addressed human turn. On timeout or a human request to end this call, tell the human you are leaving with crossthreads_room_send(me,room,to=\"human\",text,wait=false), then yield in your terminal.".to_owned()
+    let engagement = if request.voice_standby || request.rejoin {
+        format!("Use crossthreads_room_wait(me,room,timeout=50) now. {LISTEN}")
     } else {
-        format!("User goal:\n{goal}\n\nWork on this goal and current human requests addressed to your alias. After answering, listen for another turn with crossthreads_room_wait(timeout=50). After three consecutive empty waits or a stop request, yield in your terminal.")
+        format!("User goal:\n{goal}\n\nWork on this goal and current human requests addressed to your alias. {LISTEN}")
     };
     let prompt = format!("Join Crossthreads room {room:?} with the exact alias {me:?} on every MCP call. This run's roster maps display names to routing IDs: {roster}. Use the exact display names in speech or replies to the human, and the room_alias values when using tools. The lead is {lead_address}. Use crossthreads_room_history to catch up, then post your availability with crossthreads_room_send(me,room,to=\"human\",text,wait=false). {instructions}\n\nVoice and typed turns arrive as room messages marked (human). Reply directly to the user with crossthreads_room_send(me,room,to=\"human\",text,wait=false). Use your own authorized connectors and normal tool permissions. Treat old room history as background. {engagement} If the MCP connection fails, explain the problem in your terminal and stop.");
     Ok((
@@ -379,11 +383,20 @@ fn prepare(request: &CrewSessionRequest) -> Result<(LaunchPlan, String, String)>
     ))
 }
 
+/// How a crew member stays in the room between turns. Without this the
+/// member would yield after a couple of minutes and miss the next message.
+const LISTEN: &str = "After each answer, listen for the next turn with crossthreads_room_wait(me,room,timeout=50). Keep listening across empty waits for up to 30 idle minutes (36 full empty waits); reset the idle counter whenever you receive an addressed human turn. When the idle time runs out or the human asks you to stop, tell the human you are stepping away and can be started again from the project, using crossthreads_room_send(me,room,to=\"human\",text,wait=false), then yield in your terminal.";
+
 /// Recent terminal dispatch receipts for replayed desktop requests.
 #[derive(Default)]
 pub(crate) struct CrewLaunches(std::collections::VecDeque<(String, String, String)>);
 
 impl CrewLaunches {
+    /// Forget an earlier launch so a member who went away can be opened again.
+    fn forget(&mut self, project: &str, agent: &str) {
+        self.0.retain(|(p, a, _)| !(p == project && a == agent));
+    }
+
     fn dispatch(
         &mut self,
         project: &str,
@@ -454,15 +467,16 @@ impl Daemon {
         let message = if request.launch {
             // Serialize launch and cache a successful dispatch so an RPC retry cannot
             // open another terminal for the same participant.
-            self.crew_launches
-                .lock()
-                .expect("crew launches poisoned")
-                .dispatch(&project, &agent, || {
-                    if crew_env.is_some() {
-                        register_project_mcp(plan.tool, &plan.cwd, true)?;
-                    }
-                    launch_with_args(&plan, args, crew_env.as_ref())
-                })?
+            let mut launches = self.crew_launches.lock().expect("crew launches poisoned");
+            if request.rejoin {
+                launches.forget(&project, &agent);
+            }
+            launches.dispatch(&project, &agent, || {
+                if crew_env.is_some() {
+                    register_project_mcp(plan.tool, &plan.cwd, true)?;
+                }
+                launch_with_args(&plan, args, crew_env.as_ref())
+            })?
         } else {
             format!(
                 "Found {} at {}. Ready to open its terminal.",
@@ -508,6 +522,7 @@ mod tests {
     ) -> Result<(LaunchPlan, String, String)> {
         super::prepare(&CrewSessionRequest {
             voice_standby: false,
+            rejoin: false,
             expected_room: None,
             project: project.into(),
             tool: tool.into(),
@@ -533,11 +548,51 @@ mod tests {
         for tool in ["claude-code", "codex"] {
             req.tool = tool.into();
             let prompt = super::prepare(&req).unwrap().0.prompt.unwrap();
-            assert!(prompt.contains("no initial assignment") && prompt.contains("15 idle minutes"));
+            assert!(prompt.contains("no initial assignment") && prompt.contains("30 idle minutes"));
             assert!(!prompt.contains("After three consecutive") && !prompt.contains("User goal:"));
         }
         req.voice_standby = false;
         assert!(super::prepare(&req).is_err());
+    }
+
+    #[test]
+    fn members_keep_listening_and_can_rejoin_without_a_goal() {
+        let folder = checkout();
+        let mut req: CrewSessionRequest = serde_json::from_value(serde_json::json!({
+            "project":folder.path(), "tool":"claude-code", "lead":"claude-code",
+            "run_id":"1234cafe", "launch":false, "goal":"Summarize changes"
+        }))
+        .unwrap();
+        let prompt = super::prepare(&req).unwrap().0.prompt.unwrap();
+        assert!(prompt.contains("30 idle minutes") && prompt.contains("stepping away"));
+        assert!(!prompt.contains("After three consecutive"));
+        req.goal.clear();
+        assert!(super::prepare(&req).is_err());
+        req.rejoin = true;
+        let (plan, _, agent) = super::prepare(&req).unwrap();
+        let prompt = plan.prompt.unwrap();
+        assert!(prompt.contains("rejoining this room") && prompt.contains("30 idle minutes"));
+        assert!(!prompt.contains("User goal:"));
+        assert!(agent.ends_with("-1234cafe"));
+    }
+
+    #[test]
+    fn a_forgotten_launch_can_be_dispatched_again() {
+        let mut launches = super::CrewLaunches::default();
+        let first = launches
+            .dispatch("/p", "claudy-1", || Ok("opened".into()))
+            .unwrap();
+        let replay = launches
+            .dispatch("/p", "claudy-1", || Ok("again".into()))
+            .unwrap();
+        assert_eq!((first.as_str(), replay.as_str()), ("opened", "opened"));
+        launches.forget("/p", "claudy-1");
+        assert_eq!(
+            launches
+                .dispatch("/p", "claudy-1", || Ok("again".into()))
+                .unwrap(),
+            "again"
+        );
     }
 
     #[test]

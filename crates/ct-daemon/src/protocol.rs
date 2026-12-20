@@ -33,6 +33,10 @@ pub struct CrewMember {
 pub struct CrewSessionRequest {
     #[serde(default)]
     pub voice_standby: bool,
+    /// Open a fresh session for a member who has gone away, even if this
+    /// member was opened before in this daemon's lifetime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rejoin: bool,
     pub expected_room: Option<String>,
     pub project: String,
     pub tool: String,

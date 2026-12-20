@@ -28,3 +28,4 @@ src-tauri/gen/
 
 # Daemon/CLI/MCP binaries copied in for the desktop bundle (built in CI)
 src-tauri/binaries/
+__pycache__/

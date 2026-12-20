@@ -36,7 +36,6 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty } from "@/components/ui/empty";
 import { Input, Textarea } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -79,6 +78,8 @@ const memory: {
   limit: number;
   askQuery: string;
   answer: Answer | null;
+  /** A query typed in the top bar, to run when Find opens. */
+  pending?: string;
 } = {
   query: "",
   mode: "hybrid",
@@ -300,6 +301,25 @@ function FindView({
   const firstRun = React.useRef(true);
   const runRef = React.useRef(runSearch);
   runRef.current = runSearch;
+  // The top bar's search box hands its query here (on open, or while open).
+  const pendingRun = React.useRef(false);
+  React.useEffect(() => {
+    const take = (q?: string) => {
+      if (!q?.trim()) return;
+      memory.pending = undefined;
+      pendingRun.current = true;
+      setQuery(q);
+    };
+    take(memory.pending);
+    const onSearch = (e: Event) => take((e as CustomEvent<string>).detail);
+    window.addEventListener("ct-search", onSearch);
+    return () => window.removeEventListener("ct-search", onSearch);
+  }, []);
+  React.useEffect(() => {
+    if (!pendingRun.current) return;
+    pendingRun.current = false;
+    void runSearch();
+  }, [query, runSearch]);
   const devicesKey = [...deviceSel].sort().join(",");
   React.useEffect(() => {
     if (firstRun.current) {
@@ -394,7 +414,7 @@ function FindView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. where did we set up the OAuth refresh retry?"
+              placeholder="Search sessions"
               aria-label="Search your sessions"
               title="Search (press / anywhere)"
               className="h-12 rounded-lg pl-11 pr-32 text-base shadow-sm sm:text-[15px]"
@@ -678,10 +698,10 @@ function FindView({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
-      <div className="[&>*]:w-full">{children}</div>
-    </div>
+    <label className="block space-y-1.5">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="block [&>*]:w-full">{children}</span>
+    </label>
   );
 }
 
@@ -959,4 +979,11 @@ function AskView({
       )}
     </div>
   );
+}
+
+/** Run a Find search from anywhere (the top bar). Opens the Search page. */
+export function searchEverywhere(q: string) {
+  memory.pending = q;
+  window.dispatchEvent(new CustomEvent("ct-search", { detail: q }));
+  if (!window.location.hash.startsWith("#/search") || window.location.hash.startsWith("#/search/ask")) window.location.hash = "#/search";
 }
