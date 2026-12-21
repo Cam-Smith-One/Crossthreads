@@ -7,13 +7,17 @@ import {taskRoomLink} from "./reviewConversation";
 
 type Setup=Omit<FactoryBrief,"brief"|"request_id">;
 type Phase = "waiting" | "opening" | "listening" | "transcribing" | "preparing" | "speaking";
+type Decision = "confirm" | "change";
+const noSpeech = "No words were detected. Use Microphone check to see which input Crossthreads hears.";
 type Call={active:boolean;room:string;status:string;draft:string;task?:string;run?:string;launching?:boolean;
-  phase:Phase; level?:number; transcript?:string; caption?:string; confirmation?:string};
+  phase:Phase; level?:number; transcript?:string; caption?:string; confirmation?:string; confirmationReady?:boolean};
 const idle:Call={active:false,room:"",status:"",draft:"",phase:"waiting"};
 let state=idle;
 let controller:AbortController|undefined;
 let finishTurn:(()=>void)|undefined;
 let skipAudio:(()=>void)|undefined;
+let confirmationAction:((decision:Decision)=>void)|undefined;
+export function chooseFactoryConfirmation(decision:Decision){confirmationAction?.(decision);}
 export function finishFactoryTurn(){finishTurn?.();}
 export function skipFactoryAudio(){skipAudio?.();}
 let generation=0;
@@ -77,31 +81,71 @@ async function factoryAudio(setup:Setup,service:FactorySpeechService,existingBri
       if(skipAudio===skip)skipAudio=undefined;
     }
   };
-  const hear=async(prompt:string)=>{
+  const hear=async(prompt:string,turnSignal=signal)=>{
     for(let attempt=0;attempt<3;attempt++){
-      signal.throwIfAborted();
+      turnSignal.throwIfAborted();
       update({status:prompt,phase:"opening",level:undefined,caption:undefined});
       let finish:(()=>void)|undefined;
       let text:string;
       try {
-        text=await listen(service,signal,stop=>{
+        text=await listen(service,turnSignal,stop=>{
           finish=()=>{update({phase:"transcribing",level:undefined});stop();};
           finishTurn=finish;
           update({phase:"listening"});
         },()=>update({phase:"transcribing",level:undefined}),
         level=>{if(state.phase==="listening")update({level:Math.min(100,Math.round(level*2500))});},
-        caption=>{if(!signal.aborted && caption!==state.caption)update({caption});});
+        caption=>{if(!turnSignal.aborted && caption!==state.caption)update({caption});});
       } finally {
         if(finishTurn===finish)finishTurn=undefined;
       }
-      signal.throwIfAborted();
+      turnSignal.throwIfAborted();
       update({phase:"waiting",level:undefined});
-      if(closing.has(callCommand(text))){endFactoryCall();signal.throwIfAborted();}
+      if(closing.has(callCommand(text))){endFactoryCall();turnSignal.throwIfAborted();}
       if(text){update({transcript:text,caption:undefined});return text;}
       prompt="I didn’t hear any words. Try again when Listening appears.";
     }
-    throw new Error("No words were detected. Use Microphone check to see which input Crossthreads hears.");
+    throw new Error(noSpeech);
   };
+  async function confirmBrief():Promise<Decision> {
+    signal.throwIfAborted();
+    const capture=new AbortController();
+    const turnSignal=AbortSignal.any([signal,capture.signal]);
+    let choose:(decision:Decision)=>void=()=>{};
+    let abort:()=>void=()=>{};
+    const choice=new Promise<Decision>((resolve,reject)=>{
+      choose=decision=>{resolve(decision);capture.abort();};
+      abort=()=>reject(signal.reason);
+      signal.addEventListener("abort",abort,{once:true});
+    });
+    confirmationAction=choose;
+    update({confirmationReady:true});
+    const listenForDecision=async()=>{
+      for(let attempt=0;attempt<3;attempt++){
+        let text:string;
+        try{
+          text=await hear("Say “confirm factory run” or “change brief”, or choose below.",turnSignal);
+        }catch(error){
+          turnSignal.throwIfAborted();
+          if(error instanceof Error && error.message===noSpeech)break;
+          throw error;
+        }
+        const command=callCommand(text);
+        if(command==="confirm factory run" || command==="confirm the factory run")return "confirm" as const;
+        if(command==="change brief" || command==="replace brief")return "change" as const;
+      }
+      update({phase:"waiting",status:"Choose Confirm factory run or Change brief below.",caption:undefined});
+      return choice;
+    };
+    try{return await Promise.race([choice,listenForDecision()]);}
+    finally{
+      signal.removeEventListener("abort",abort);
+      capture.abort();
+      if(confirmationAction===choose){
+        confirmationAction=undefined;
+        if(!signal.aborted)update({confirmationReady:false});
+      }
+    }
+  }
   async function deliver<T>(operation:()=>Promise<T>){
     try{return await operation();}
     catch(error){
@@ -134,10 +178,10 @@ async function factoryAudio(setup:Setup,service:FactorySpeechService,existingBri
         if(new TextEncoder().encode(brief).length>8000)throw new Error("Shorten the brief to 8,000 UTF-8 bytes.");
         update({confirmation:"After independent review, the run may execute checks, push the branch, and open a draft PR against "+setup.expected_base+"."});
         const readback=brief.length<=120 ? "I heard: "+brief.replace(/[.!?]+$/,"")+". " : "Review your brief on screen. ";
-        await sayLine(readback+"This can run checks, push the branch and open a draft PR against "+setup.expected_base+". Say confirm factory run, or change brief.");
-        const answer=callCommand(await hear("Say “confirm factory run” or “change brief”."));
-        if(answer==="confirm factory run" || answer==="confirm the factory run")break;
-        if(answer==="change brief" || answer==="replace brief"){brief="";update({draft:"",transcript:undefined,confirmation:undefined});}
+        await sayLine(readback+"This can run checks, push the branch and open a draft PR against "+setup.expected_base+". The confirmation options are on screen.");
+        if(await confirmBrief()==="confirm")break;
+        brief="";
+        update({draft:"",transcript:undefined,confirmation:undefined});
       }
       signal.throwIfAborted();update({status:"Starting your confirmed run…",phase:"waiting",launching:true,confirmation:undefined,transcript:undefined});
       const request={...setup,brief,voice_handoff:true};
@@ -192,7 +236,7 @@ async function factoryAudio(setup:Setup,service:FactorySpeechService,existingBri
       await sleep(signal);
     }
     const worker=run.record!.worker, lead=run.record!.lead;
-    if(!resume)await sayLine(setup.worker+" is ready. Say “switch to "+setup.worker+"” to join the worker, or “return to lead” to continue review.");
+    if(!resume)await sayLine(setup.worker+" is ready. The handoff options are on screen.");
     const leadCommands=new Set(["return to lead","return to the lead","return to "+callCommand(setup.lead),"switch to "+callCommand(setup.lead),"back to "+callCommand(setup.lead),"go back to "+callCommand(setup.lead)]);
     const workerCommands=new Set(["switch to codex","switch to code x","talk to codex","talk to code x","switch to worker","switch to the worker","switch to "+callCommand(setup.worker),"talk to "+callCommand(setup.worker)]);
     let joined=Boolean(resume);
@@ -209,7 +253,7 @@ async function factoryAudio(setup:Setup,service:FactorySpeechService,existingBri
       let turn:string;
       try{turn=await hear(joined ? "Ask "+setup.worker+" a question, or say “back to "+setup.lead+"”." : "Say “switch to "+setup.worker+"”, or “back to "+setup.lead+"”.");}finally{watching=false;clearInterval(monitor);}
       const cmd=callCommand(turn);
-      if(!joined && workerCommands.has(cmd)){joined=true;continue;}
+      if(workerCommands.has(cmd)){joined=true;continue;}
       const returning=leadCommands.has(cmd);
       if(!joined && !returning)continue;
       update({draft:turn,status:"Sending to "+(returning?setup.lead:setup.worker)+"…"});

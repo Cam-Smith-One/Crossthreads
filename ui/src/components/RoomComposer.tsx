@@ -5,7 +5,7 @@ import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
 import { ArrowLeft, ArrowLeftRight, ArrowUp, Bookmark, Headphones, ListTodo, Mic, MicOff, Paperclip, Pencil, Phone, PhoneOff, Square, Trash2, Users, Volume2, Workflow, X } from "lucide-react";
 import { createPortal } from "react-dom";
-import { dismissFactoryCall, endFactoryCall, factoryCallSnapshot, finishFactoryTurn, resumeFactoryAudio, skipFactoryAudio, startFactoryCall, subscribeFactoryCall } from "@/lib/factoryCall";
+import { chooseFactoryConfirmation, dismissFactoryCall, endFactoryCall, factoryCallSnapshot, finishFactoryTurn, resumeFactoryAudio, skipFactoryAudio, startFactoryCall, subscribeFactoryCall } from "@/lib/factoryCall";
 import { workerConsultationOpen, consultationAction, factoryRoleActivity } from "@/lib/factoryConversation";
 import { FactoryCard } from "./FactoryCard";
 import { Picker } from "./Picker";
@@ -666,6 +666,13 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         <strong>{call.confirmation ? "Brief" : "Heard"}</strong>
         <span>{call.confirmation ? call.draft : call.transcript}</span>
         {call.confirmation && <p>{call.confirmation}</p>}
+        {call.confirmationReady && <>
+          {call.transcript && call.transcript!==call.draft && <p>Last heard: {call.transcript}</p>}
+          <div className="flex w-full flex-wrap gap-2">
+            <Button type="button" size="sm" onClick={()=>chooseFactoryConfirmation("confirm")}>Confirm factory run</Button>
+            <Button type="button" size="sm" variant="outline" onClick={()=>chooseFactoryConfirmation("change")}>Change brief</Button>
+          </div>
+        </>}
       </div>}
     </section> : inCall ? <section className="voice-bar" aria-label="Voice" data-live="">
       <span className="voice-bar-icon"><AgentMark agent={target}/></span>
