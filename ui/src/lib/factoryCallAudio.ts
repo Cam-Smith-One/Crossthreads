@@ -11,9 +11,9 @@ interface Recognition {
   onend:(()=>void)|null;
   onstart:(()=>void)|null;
   onerror:((event:{error:string})=>void)|null;
-  start():void;abort():void;
+  start():void;stop():void;abort():void;
 }
-function browserTurn(signal:AbortSignal,onListening:()=>void):Promise<string>{
+function browserTurn(signal:AbortSignal,onListening:(finish:()=>void)=>void):Promise<string>{
   const speech=window as Window & {SpeechRecognition?:new()=>Recognition;webkitSpeechRecognition?:new()=>Recognition};
   const Engine=speech.SpeechRecognition || speech.webkitSpeechRecognition;
   if(!Engine)return Promise.reject(new Error("Browser speech recognition is unavailable."));
@@ -29,19 +29,23 @@ function browserTurn(signal:AbortSignal,onListening:()=>void):Promise<string>{
     function abort(){finish(signal.reason);}
     let timer=window.setTimeout(()=>finish(new Error("The microphone did not start. Open this project in your system browser.")),12000);
     session.lang=navigator.language;session.continuous=false;session.interimResults=false;
-    session.onstart=()=>{clearTimeout(timer);timer=window.setTimeout(()=>finish(),40000);onListening();};
+    session.onstart=()=>{clearTimeout(timer);timer=window.setTimeout(()=>finish(),40000);onListening(()=>session.stop());};
     session.onresult=e=>{text=Array.from(e.results,row=>row[0].transcript).join(" ");};
     session.onend=()=>finish();
     session.onerror=e=>finish(e.error==="no-speech"?undefined:new Error("Browser speech failed ("+e.error+"). Check microphone access."));
     signal.addEventListener("abort",abort,{once:true});try{session.start();}catch(e){finish(e as Error);}
   });
 }
-export async function listen(service:FactorySpeechService,signal:AbortSignal,onListening:()=>void,onTranscribing:()=>void){
+export async function listen(service:FactorySpeechService,signal:AbortSignal,onListening:(finish:()=>void)=>void,onTranscribing:()=>void,onLevel:(level:number)=>void){
   if(service==="browser")return browserTurn(signal,onListening);
   try{
-    const wav=await captureLocalSpeech(signal,onListening,{endOnSilence:true});
+    const wav=await captureLocalSpeech(signal,onListening,{endOnSilence:true,pauseSeconds:.85,trimSilence:true,onLevel});
     signal.throwIfAborted();onTranscribing();
     const result=await transcribeLocalSpeech(wav,signal);
     return result.text.trim();
-  }catch(e){if(e instanceof DOMException && e.name==="NoSpeechError")return "";throw e;}
+  }catch(error){
+    if(error instanceof DOMException && error.name==="NoSpeechError")return "";
+    if(error instanceof Error && error.message.startsWith("No speech was recognized."))return "";
+    throw error;
+  }
 }

@@ -95,4 +95,10 @@ test("hands-free capture ends after a sentence and skips quiet turns", () => {
   feed(meter,.25,.02);
   assert(sent.length>=5);
   assert(sent.slice(3).every(message => Math.abs(message.level-.02)<.00001));
+
+  const faster=new Recorder({processorOptions:{endOnSilence:true,pauseSeconds:.85,trimSilence:true}});
+  const before=sent.length;
+  feed(faster,2,.0004);feed(faster,.5,.02);feed(faster,.95,.0004);
+  assert.equal(sent.length,before+1,"factory capture should end before the default 1.25s pause");
+  assert(sent[before].length<1.15*16000,"factory transcription receives the spoken turn with brief padding");
 });

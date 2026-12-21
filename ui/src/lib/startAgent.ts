@@ -12,7 +12,7 @@ export async function restartableAgents(room: string): Promise<Set<string>> {
   const { folder } = await crewProjectFolder(room);
   const team = folder ? readTeam(folder) : null;
   if (!team || team.room !== room || !Array.isArray(team.members) || !team.members.some(member => member.alias === team.lead)) return new Set();
-  return new Set(team.members.map(member => member.alias + "-" + team.id));
+  return new Set([team.lead, ...team.members.map(member => member.alias)].map(alias => alias + "-" + team.id));
 }
 
 export async function startAgent(room: string, agent: string): Promise<string> {
