@@ -275,7 +275,7 @@ export function RoomsPage({
                 </div> : canPost ? (
                   <RoomComposer taskRun={taskRun?.room===current.room && taskRun.run?.task===taskId ? taskRun.run : undefined} onFactoryTaskReady={async id => (await refresh()).some(r => r.room === current.room && r.tasks?.some(t => t.id === id))} canUseModels={canManageCrew} key={JSON.stringify([current.room,taskId,reviewKey,!!roomLink?.factory,!!roomLink?.factoryMic])} context={context} defaultRecipient={task?.owner || task?.created_by}
                     factoryStart={!!roomLink?.factory && canManageCrew} factoryMic={!!roomLink?.factoryMic && canManageCrew} requestedVoice={review?.reviewer || roomLink?.voice || ""} room={current} messages={messages} loading={roomFeed.loading}
-                    onSent={() => { stick.current = true; refreshMessages(); }} onError={onError} />
+                    onSent={() => { stick.current = true; refreshMessages(); }} onError={onError} onOpenTeam={()=>inspect("team")} />
                 ) : (
                   <p className="flex items-center gap-2 border-t bg-muted/30 px-4 py-3 text-[13px] text-muted-foreground">
                     <Smartphone className="size-4 shrink-0" />

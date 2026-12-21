@@ -1,3 +1,5 @@
+import { StartAgentButton } from "./StartAgentButton";
+import { restartableAgents } from "@/lib/startAgent";
 import { pocketVoiceFor } from "@/lib/pocketVoices";
 import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
@@ -49,7 +51,7 @@ function readDrafts(key: string): { target: string; texts: Record<string, string
   return { target: "", texts: {} };
 }
 
-export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, context, defaultRecipient = "", canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError, onFactoryTaskReady }: {
+export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, context, defaultRecipient = "", canUseModels = false, requestedVoice = "", room, messages, loading, onSent, onError, onFactoryTaskReady, onOpenTeam }: {
   taskRun?:FactoryRunSummary;
   factoryStart?: boolean;
   factoryMic?: boolean;
@@ -62,6 +64,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   loading: boolean;
   onSent: () => void;
   onFactoryTaskReady?: (task: string) => Promise<boolean>;
+  onOpenTeam?: () => void;
   onError: (message: string) => void;
 }) {
   const label = useProjectAgentName(room.room);
@@ -75,6 +78,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   const consultation=Boolean(consultId) && !factoryMode;
   const [speechActors,setSpeechActors]=React.useState<string[]>([]);
   const consultRequest=React.useRef<{payload:string;id:string}|null>(null);
+  const continuedInChat=React.useRef("");
   const consultOpen=workerConsultationOpen(taskRun) && taskRun?.id!==returnSent;
   const workerName=taskRun?.record && label(taskRun.record.worker);
   const leadName=taskRun?.record && label(taskRun.record.lead);
@@ -100,6 +104,14 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     return () => window.removeEventListener("ct-review-focus", focus);
   }, [context?.reviewKey]);
   const target = route[route.length - 1];
+  React.useEffect(()=>{
+    if(call.active || !call.task || call.task!==context?.taskId || !consultOpen || !taskRun?.record || taskRun.id!==call.run || continuedInChat.current===taskRun.id)return;
+    continuedInChat.current=taskRun.id;
+    setConsultId(taskRun.id);
+    setRoute([taskRun.record.worker]);
+    setPanel(null);
+    input.current?.focus();
+  },[call.active,call.task,call.run,context?.taskId,consultOpen,taskRun]);
   const [voiceChoice, setVoiceChoice] = React.useState("");
   const [callLead, setCallLead] = React.useState("");
   const [drafts, setDrafts] = React.useState(initialDrafts.texts);
@@ -462,6 +474,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     setInCall(false);
     setPanel(null);
     setNotice("");
+    input.current?.focus();
   }
   function announceVoice(message:string) {
     setNotice(message);
@@ -535,7 +548,12 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       const slash = !consultation ? parseSlash(draft) : null;
       if (slash) { await runSlash(slash); return; }
       if(consultation){await sendConsultation(consultationAction(draft),draft.trim());}
-      else await post(draft.trim(), target || implied?.name || "");
+      else {
+        const recipient=target || implied?.name || "";
+        await post(draft.trim(),recipient);
+        if(!consultOpen && (recipient ? !available.some(agent=>agent.name===recipient) : !available.length))
+          setNotice("Message posted. "+(recipient ? label(recipient)+" can read it when they check in." : "Your crew can read it when an agent checks in."));
+      }
       setDraft("");
       onSent();
       if (live.current && document.activeElement === document.body) input.current?.focus();
@@ -583,8 +601,20 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   const callHere=call.room===room.room && (!call.task || !context || call.task===context.taskId);
   // Agents who won't read the next message: the addressed one if it's away, or
   // everyone when nobody is listening.
-  const away = people.filter(agent => !agent.listening);
-  const unheard = consultation ? [] : target ? away.filter(agent => agent.name === target) : !available.length ? away : [];
+  const typedRecipient = target || implied?.name;
+  const chatWaiting = !consultation && !consultOpen && !inCall && !call.active && panel!=="voice" &&
+    (typedRecipient ? !available.some(agent=>agent.name===typedRecipient) : !available.length);
+  const [restartable,setRestartable]=React.useState<Set<string>>();
+  React.useEffect(()=>{
+    if(!chatWaiting || !canUseModels){setRestartable(undefined);return;}
+    let active=true;
+    restartableAgents(room.room).then(agents=>{if(active)setRestartable(agents);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[chatWaiting,canUseModels,room.room]);
+  const candidate=typedRecipient || (restartable?.size ? [...restartable][0] : undefined);
+  const canReconnect=!!candidate && !!restartable?.has(candidate) &&
+    !room.agents.some(agent=>agent.name===candidate && (agent.listening || Date.now()/1000-agent.seen<120)) &&
+    !(room.tasks ?? []).some(task=>task.owner===candidate && task.status==="doing" && Date.now()-task.updated<120000);
   const agentProblem = !available.length || !!busyTarget;
   const voiceProblem = probingSpeech || output.status==="checking" ? "Checking voice on this device…"
     : !canDictate ? (!window.isSecureContext ? "Voice needs the desktop app, localhost or HTTPS." : "Voice input isn’t available in this browser.")
@@ -620,7 +650,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         {call.phase==="listening" && call.level!==undefined && <meter className="factory-mic-meter work-pattern-meter" min={0} max={100} value={call.level} aria-label="Live microphone level"/>}
         {call.phase==="listening" && <Button type="button" size="sm" variant="secondary" onClick={finishFactoryTurn}><Square/>Done speaking</Button>}
         {(call.phase==="preparing" || call.phase==="speaking") && <Button type="button" size="sm" variant="ghost" onClick={skipFactoryAudio}>Skip audio</Button>}
-        <Button type="button" size="sm" variant="outline" onClick={endFactoryCall}><PhoneOff/>End</Button>
+        <Button type="button" size="sm" variant="outline" onClick={endFactoryCall}><PhoneOff/>{call.task ? "Continue in chat" : "End audio"}</Button>
       </div>
       {(call.confirmation || call.transcript) && <div className="factory-voice-receipt">
         <strong>{call.confirmation ? "Brief" : "Heard"}</strong>
@@ -636,7 +666,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         <ArrowLeftRight size={14} aria-hidden/><span>Switch</span></Picker>}
       <Button type="button" size="sm" variant="ghost" aria-pressed={callTurn==="paused"} disabled={sending} onClick={mute}>
         {callTurn==="paused" ? <><Mic/>Unmute</> : <><MicOff/>Mute</>}</Button>
-      <Button type="button" size="sm" variant="outline" onClick={endCall}><PhoneOff/>End</Button>
+      <Button type="button" size="sm" variant="outline" onClick={endCall}><PhoneOff/>Continue in chat</Button>
     </section> : panel==="voice" && <section className="voice-bar" aria-label="Voice">
       <span className="voice-bar-icon"><Headphones size={15}/></span>
       <span className="voice-bar-text"><strong>Voice</strong><small>{voiceProblem || "Ready. Choose who to talk to, then start."}</small></span>
@@ -687,8 +717,10 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         const previous=draft.trim()?{text:draft,to:target,mode:"chat" as const}:null;
         changeRoute([...route,parked.to]);setDrafts(old=>({...old,[parked.to]:parked.text}));park(previous);
       }}><Pencil size={13}/></button><button type="button" aria-label="Remove saved draft" onClick={()=>park(null)}><Trash2 size={13}/></button></div>}
-    {unheard.length > 0 && !inCall && !call.active && !(panel==="voice") && <div className="room-composer-away" role="status">
-      <span>{target ? unheard[0].label + " is away. Open Team to reconnect." : "No agent is listening. Open Team to reconnect."}</span>
+    {chatWaiting && <div className="room-composer-away">
+      <span>{typedRecipient ? "Messages to "+label(typedRecipient)+" stay in this thread until they check in." : "Messages stay in this thread until an agent checks in."}</span>
+      {canReconnect && candidate ? <StartAgentButton room={room.room} agent={candidate} name={label(candidate)} onError={onError} onStarted={setNotice}/>
+       : onOpenTeam && <Button type="button" size="sm" variant="ghost" onClick={onOpenTeam}>Open Team</Button>}
     </div>}
     <input type="file" ref={attachmentInput} accept="text/*,.md,.json,.yaml,.yml,.toml,.ts,.tsx,.js,.rs,.py,.diff,.patch" hidden onChange={e=>void attach(e.target.files)}/>
     <PromptBox editor={<>
