@@ -5,17 +5,18 @@ import {speechSegments} from "./speechSegments";
 
 export type VoiceOutput="pocket"|"system";
 
-function systemSpeech(text:string,signal:AbortSignal):Promise<void>{
+function systemSpeech(text:string,signal:AbortSignal,onPlayback?:()=>void):Promise<void>{
   return new Promise((resolve,reject)=>{
     if(signal.aborted){reject(signal.reason);return;}
     const line=new SpeechSynthesisUtterance(text);
     function finish(error?:Error){
       window.clearTimeout(timer);signal.removeEventListener("abort",abort);
-      line.onend=null;line.onerror=null;
+      line.onend=null;line.onerror=null;line.onstart=null;
       if(error)reject(error);else resolve();
     }
     function abort(){finish(signal.reason);window.speechSynthesis.cancel();}
     const timer=window.setTimeout(()=>{finish(new Error("Spoken playback stopped responding."));window.speechSynthesis.cancel();},Math.min(180000,15000+text.length*140));
+    line.onstart=()=>onPlayback?.();
     line.onend=()=>finish();
     line.onerror=()=>finish(new Error("Spoken playback is unavailable. Check your browser’s audio settings."));
     signal.addEventListener("abort",abort,{once:true});
@@ -38,9 +39,9 @@ export class SpeechOutput {
     this.closed=true;
     if(this.context && this.context.state!=="closed")void this.context.close().catch(()=>{});
   }
-  async speak(text:string,signal:AbortSignal,voice?:PocketVoice){
+  async speak(text:string,signal:AbortSignal,voice?:PocketVoice,onPlayback?:()=>void){
     signal.throwIfAborted();
-    if(this.engine==="system")return systemSpeech(text,signal);
+    if(this.engine==="system")return systemSpeech(text,signal,onPlayback);
     const lifetime=new AbortController();
     const cancel=()=>lifetime.abort(signal.reason);
     signal.addEventListener("abort",cancel,{once:true});
@@ -66,7 +67,7 @@ export class SpeechOutput {
         gain.gain.value=voiceGain(buffer.getChannelData(0));
         try{
           source.buffer=buffer;source.connect(gain);gain.connect(context.destination);
-          await Promise.race([new Promise<void>(resolve=>{source.onended=()=>resolve();source.start();}),stopped]);
+          await Promise.race([new Promise<void>(resolve=>{source.onended=()=>resolve();source.start();onPlayback?.();}),stopped]);
         }finally{
           source.onended=null;
           try{source.stop();}catch{/* Already finished. */}

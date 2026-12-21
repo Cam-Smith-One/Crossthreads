@@ -9,6 +9,9 @@ class LocalSpeechCapture extends AudioWorkletProcessor {
     this.noiseFloor = 0.0005;
     this.reportLevel = options?.processorOptions?.reportLevel === true;
     this.nextLevel = 0;
+    this.pauseSamples = sampleRate * (options?.processorOptions?.pauseSeconds ?? 1.25);
+    this.trimSilence = options?.processorOptions?.trimSilence === true;
+    this.firstVoice = 0;
     this.voicedSamples = 0;
     this.lastVoice = 0;
     this.heardVoice = false;
@@ -17,13 +20,17 @@ class LocalSpeechCapture extends AudioWorkletProcessor {
   finish() {
     if (this.finished) return;
     this.finished = true;
-    const samples = this.samples.slice(0,this.length);
+    const trim = this.trimSilence && this.heardVoice;
+    const start = trim ? Math.max(0,this.firstVoice - Math.round(sampleRate * .3)) : 0;
+    const end = trim ? Math.min(this.length,this.lastVoice + Math.round(sampleRate * .25)) : this.length;
+    const samples = this.samples.slice(start,end);
     this.port.postMessage(samples, [samples.buffer]);
   }
   detectPause(frame, rms) {
     const threshold = Math.max(0.0015, this.noiseFloor * 3);
     if (rms >= threshold) {
       if (this.length - this.lastVoice > sampleRate * 0.2) this.voicedSamples = 0;
+      if (!this.heardVoice && !this.voicedSamples) this.firstVoice = this.length - frame.length;
       this.lastVoice = this.length;
       this.voicedSamples += frame.length;
       if (this.voicedSamples >= sampleRate * 0.09) this.heardVoice = true;
@@ -32,7 +39,7 @@ class LocalSpeechCapture extends AudioWorkletProcessor {
       const blend = 1 - Math.exp(-frame.length / sampleRate);
       this.noiseFloor += (rms - this.noiseFloor) * blend;
     }
-    if (this.heardVoice && this.length - this.lastVoice >= sampleRate * 1.25) this.finish();
+    if (this.heardVoice && this.length - this.lastVoice >= this.pauseSamples) this.finish();
     if (!this.heardVoice && this.length >= sampleRate * 12) {
       this.finished = true;
       this.port.postMessage("no-speech");

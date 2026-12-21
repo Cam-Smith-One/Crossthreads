@@ -164,3 +164,10 @@
 /* An addressed agent is away: say so before you send, and offer to start it. */
 .room-composer-away { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:6px 8px; border-radius:8px; background:hsl(var(--warning) / .1); color:hsl(var(--foreground)); font-size:12px; }
 .room-composer-away > span { flex:1 1 14rem; }
+
+.factory-voice { display:grid; gap:6px; }
+.factory-voice .voice-bar-text small { white-space:normal; overflow:auto; max-height:4.5em; }
+.factory-mic-meter { width:clamp(36px,9vw,92px); flex:none; }
+.factory-voice-receipt { display:flex; flex-wrap:wrap; gap:4px 8px; max-height:8rem; overflow:auto; border-radius:8px; padding:8px 12px; background:hsl(var(--muted) / .55); font-size:12px; overflow-wrap:anywhere; }
+.factory-voice-receipt span { flex:1; min-width:0; }
+.factory-voice-receipt p { flex-basis:100%; color:hsl(var(--muted-foreground)); }

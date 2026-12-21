@@ -3,7 +3,7 @@ import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
 import { ArrowLeft, ArrowLeftRight, ArrowUp, Bookmark, Headphones, ListTodo, Mic, MicOff, Paperclip, Pencil, Phone, PhoneOff, Square, Trash2, Users, Volume2, Workflow, X } from "lucide-react";
 import { createPortal } from "react-dom";
-import { dismissFactoryCall, endFactoryCall, factoryCallSnapshot, startFactoryCall, subscribeFactoryCall } from "@/lib/factoryCall";
+import { dismissFactoryCall, endFactoryCall, factoryCallSnapshot, finishFactoryTurn, skipFactoryAudio, startFactoryCall, subscribeFactoryCall } from "@/lib/factoryCall";
 import { workerConsultationOpen, consultationAction } from "@/lib/factoryConversation";
 import { FactoryCard } from "./FactoryCard";
 import { Picker } from "./Picker";
@@ -610,11 +610,23 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   }}>
     {factoryCardNode && (streamCards ? createPortal(factoryCardNode, streamCards) : factoryCardNode)}
 
-    {call.active && callHere ? <section className="voice-bar" aria-label="Hands-free factory call" data-live="">
-      <span className="voice-bar-icon"><Phone size={15}/></span>
-      <span className="voice-bar-text"><strong>Factory call</strong><small title={call.status}>{call.status}</small></span>
-      <span className="voice-level" data-on={call.mic || undefined} aria-hidden><i/><i/><i/><i/></span>
-      <Button autoFocus type="button" size="sm" variant="outline" onClick={endFactoryCall}><PhoneOff/>End</Button>
+    {call.active && callHere ? <section className="factory-voice" aria-label="Hands-free factory call">
+      <div className="voice-bar" data-live="">
+        <span className="voice-bar-icon"><Phone size={15}/></span>
+        <span className="voice-bar-text" role="status">
+          <strong>{({opening:"Opening microphone",listening:"Listening now",transcribing:"Transcribing",preparing:"Preparing audio",speaking:"Speaking",waiting:"Factory call"})[call.phase]}</strong>
+          <small>{call.status}</small>
+        </span>
+        {call.phase==="listening" && call.level!==undefined && <meter className="factory-mic-meter work-pattern-meter" min={0} max={100} value={call.level} aria-label="Live microphone level"/>}
+        {call.phase==="listening" && <Button type="button" size="sm" variant="secondary" onClick={finishFactoryTurn}><Square/>Done speaking</Button>}
+        {(call.phase==="preparing" || call.phase==="speaking") && <Button type="button" size="sm" variant="ghost" onClick={skipFactoryAudio}>Skip audio</Button>}
+        <Button type="button" size="sm" variant="outline" onClick={endFactoryCall}><PhoneOff/>End</Button>
+      </div>
+      {(call.confirmation || call.transcript) && <div className="factory-voice-receipt">
+        <strong>{call.confirmation ? "Brief" : "Heard"}</strong>
+        <span>{call.confirmation ? call.draft : call.transcript}</span>
+        {call.confirmation && <p>{call.confirmation}</p>}
+      </div>}
     </section> : inCall ? <section className="voice-bar" aria-label="Voice" data-live="">
       <span className="voice-bar-icon"><AgentMark agent={target}/></span>
       <span className="voice-bar-text"><strong>{label(target)}</strong><small>{callState}</small></span>
