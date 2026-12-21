@@ -42,6 +42,7 @@ import { Markdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { toolLabel } from "@/tools";
 import { ASK_PREFILL_KEY } from "@/pages/Search";
+import { WorkPatterns } from "@/components/WorkPatterns";
 
 type Tab = "overview" | "weekly" | "themes" | "analyses";
 
@@ -715,18 +716,7 @@ function Analyses({ onOpenSession }: { onOpenSession: (id: string) => void }) {
   const [results, setResults] = React.useState<Partial<Record<InsightKind, Insight>>>(cache.insights);
   const [busy, setBusy] = React.useState<InsightKind | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [metrics, setMetrics] = React.useState<WorkMetrics | null | undefined>(cache.metrics);
   const resultRef = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    if (cache.metrics !== undefined) return;
-    getMetrics()
-      .then((m) => {
-        cache.metrics = m;
-        setMetrics(m);
-      })
-      .catch(() => {});
-  }, []);
 
   async function run(k: InsightKind, force = false) {
     setKind(k);
@@ -751,9 +741,9 @@ function Analyses({ onOpenSession }: { onOpenSession: (id: string) => void }) {
 
   return (
     <div className="space-y-8">
-      {metrics && metrics.sessions > 0 && <MetricTiles m={metrics} />}
+      <WorkPatterns onOpenSession={onOpenSession}/>
       <p className="text-[13px] text-muted-foreground">
-        Each of these reads your history and writes a short report with your model. They run only when you choose one.
+        Choose a report below to explore these patterns with your configured model.
       </p>
       {ANALYSIS_GROUPS.map(([group, kinds]) => (
         <section key={group} className="space-y-3">

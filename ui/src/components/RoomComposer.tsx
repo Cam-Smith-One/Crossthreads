@@ -589,7 +589,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   const voiceProblem = probingSpeech || output.status==="checking" ? "Checking voice on this device…"
     : !canDictate ? (!window.isSecureContext ? "Voice needs the desktop app, localhost or HTTPS." : "Voice input isn’t available in this browser.")
     : !output.canSpeak ? "Choose a voice output to hear replies."
-    : !available.length ? "No agent is listening. Open Team to reconnect."
+    : !available.length ? "No agents are listening. Open Team to reconnect or start a factory call."
     : busyTarget ? label(voiceTarget)+" isn’t listening. Pick another agent." : "";
   const callState = recording ? "Listening to you" : callTurn==="playing" ? "Speaking" : callTurn==="waiting" ? label(target)+" is on it…" : callTurn==="paused" ? "Muted" : busyTarget ? "Waiting for the agent to listen" : "Your turn";
   const recipientOptions = [
@@ -633,7 +633,9 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
           options={available.map(a=>({value:a.name,label:voiceName(a),detail:a.status,icon:<AgentMark agent={a.name}/>}))}>
           {voiceListening ? <><AgentMark agent={voiceTarget}/><span>{label(voiceTarget)}</span></> : <span>Choose an agent</span>}</Picker>}
         <Button type="button" size="sm" disabled={!voiceListening || sending || loading} onClick={startCall}><Mic/>Start</Button>
-      </> : !agentProblem && <a className="voice-bar-fix" href="#/settings/voices">Fix in Settings</a>}
+      </> : voiceSupported && canUseModels && !available.length
+        ? <Button asChild size="sm" variant="outline"><a href={"#/rooms/" + encodeURIComponent(room.room) + "?compose=factory-mic"}>Open factory call</a></Button>
+        : !agentProblem && <a className="voice-bar-fix" href="#/settings/voices">Fix in Settings</a>}
       <button type="button" className="ct-icon-button" aria-label="Close voice" onClick={()=>setPanel(null)}><X size={15}/></button>
     </section>}
 

@@ -85,3 +85,8 @@
 .ct-page h1, .ct-page h2 { letter-spacing: -.038em; }
 .ct-workspace .bg-card.rounded-lg { box-shadow: var(--surface-shadow); }
 @media (prefers-reduced-motion: reduce) { .ct-nav-region { transition: none; } }
+
+.work-pattern-meter { appearance:none; height:7px; }
+.work-pattern-meter::-webkit-meter-bar { height:7px; background:hsl(var(--muted)); border:0; border-radius:8px; }
+.work-pattern-meter::-webkit-meter-optimum-value { background:hsl(var(--primary)); border-radius:8px; }
+.work-pattern-meter::-moz-meter-bar { background:hsl(var(--primary)); border-radius:8px; }

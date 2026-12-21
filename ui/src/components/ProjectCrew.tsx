@@ -1,7 +1,7 @@
 import { AgentMark } from "./AgentMark";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FolderGit2, Headphones, Plus, Radio, Users, X } from "lucide-react";
-import { chooseProjectFolder, crewProjectFolder, crewSession, getRoomMessages, getRooms, gitCheckouts, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
+import { crewProjectFolder, crewSession, getRoomMessages, getRooms, type CrewTool, type ProjectMember, type RoomMessage, type RoomView } from "@/api";
 import { GitProjectPicker, rememberGitCandidate } from "./GitProjectPicker";
 import { friendlyAgentText, projectAgentName, saveProjectAgentNames, useProjectAgentName } from "@/lib/projectAgents";
 import { rememberCheckout } from "@/lib/workspace";
@@ -77,7 +77,7 @@ function remember(run: Run, enteredPath: string) {
   } catch { /* A temporary browser session can still launch agents. */ }
 }
 
-function Receipt({ run }: { run: Run }) {
+function Receipt({ run, onOpen, roomLink }: { run: Run; onOpen: () => void; roomLink: string }) {
   const [room, setRoom] = useState<RoomView>();
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [offline, setOffline] = useState(false);
@@ -110,14 +110,16 @@ function Receipt({ run }: { run: Run }) {
   const tasks = (room?.tasks ?? []).filter(t => t.created_by === lead && run.members.some(m => address(m, run.id) === t.owner));
   const replies = messages.filter(m => run.members.length === 1 || tasks.some(t => t.status === "done" && m.text.split(/[^\w]+/).includes(t.id)));
   const reply = replies[replies.length - 1];
-  return <div className="space-y-2 rounded-lg border bg-muted/30 p-3" aria-live="polite">
+  const leadListening = !offline && room?.agents.some(agent => agent.name === lead && agent.listening);
+  return <>
+    <div className="space-y-2 rounded-lg border bg-muted/30 p-3" aria-live="polite">
     {run.members.map(m => {
       const alias = address(m, run.id);
       const agent = room?.agents.find(a => a.name === alias);
       const joined = !!agent || tasks.some(t => t.owner === alias && t.status === "done");
       return <div key={alias} className="flex items-center gap-2 text-sm">
-        {joined ? <Check className="size-4 text-success" /> : <span className="mx-0.5 size-3 rounded-full border" />}
-        <AgentMark tech={m.tool}/><strong>{display(alias, m.name)}</strong><span className="text-muted-foreground">{agent?.listening ? "listening now" : joined ? "joined" : run.opened.includes(m.alias) ? "terminal opened · waiting to join" : "waiting to open"}</span>
+        {!offline && agent?.listening ? <Check className="size-4 text-success" /> : <span className="mx-0.5 size-3 rounded-full border" />}
+        <AgentMark tech={m.tool}/><strong>{display(alias, m.name)}</strong><span className="text-muted-foreground">{offline ? "status unavailable" : agent?.listening ? "listening now" : joined ? "not listening" : run.opened.includes(m.alias) ? "terminal opened · waiting to join" : "waiting to open"}</span>
       </div>;
     })}
     {room && run.members.some(m => run.opened.includes(m.alias) && !room.agents.some(a => a.name === address(m,run.id))) &&
@@ -126,7 +128,14 @@ function Receipt({ run }: { run: Run }) {
       {t.result && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{friendlyAgentText(t.result, display)}</p>}</div>)}
     {reply && <p className="whitespace-pre-wrap border-t pt-2 text-sm"><strong>{display(lead)}</strong> · {friendlyAgentText(reply.text, display)}</p>}
     {offline && <p className="text-xs text-warning">Project updates paused. Reconnecting…</p>}
-  </div>;
+    </div>
+    {run.opened.length === run.members.length && <div className="flex flex-wrap gap-2">
+      <Button asChild><a href={roomLink} onClick={onOpen}><Radio/>Open project workspace</a></Button>
+      <Button asChild variant="outline"><a onClick={onOpen} href={roomLink + (leadListening ? "?voice=" + encodeURIComponent(lead) : "?compose=factory-mic")}>
+        <Headphones/>{leadListening ? "Talk to " + display(lead, run.members.find(member => member.alias === run.lead)?.name) : "Open factory call"}
+      </a></Button>
+    </div>}
+  </>;
 }
 
 export function ProjectCrew({ room, newProject = false, voiceStandby=false }: { room?: string; newProject?: boolean; voiceStandby?:boolean } = {}) {
@@ -139,23 +148,17 @@ export function ProjectCrew({ room, newProject = false, voiceStandby=false }: { 
   const [goal, setGoal] = useState(DEFAULT_GOAL);
   const [members, setMembers] = useState<ProjectMember[]>(() => [defaultMember("claude-code", []), defaultMember("codex", [])]);
   const [lead, setLead] = useState("claude");
-  const [folders, setFolders] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [gitBusy, setGitBusy] = useState(false);
   const lock = useRef(false);
   const [checks, setChecks] = useState<{key: string; rows: {name:string; error?:string}[]}>();
   const checkKey = JSON.stringify([project.trim(),members,lead,goal.trim()]);
-  const display = useProjectAgentName(run?.room ?? "");
 
   function save(next: Run | null) {
     setRun(next);
     try { if (next) sessionStorage.setItem(storage, JSON.stringify(next)); else sessionStorage.removeItem(storage); } catch { /* Storage is optional. */ }
   }
-  useEffect(() => {
-    if (open && !run) gitCheckouts([]).then(result=>setFolders(result.folders)).catch(() => {});
-  }, [open, run]);
-
   useEffect(() => {
     if (!open || run || !room) return;
     let active = true;
@@ -165,25 +168,13 @@ export function ProjectCrew({ room, newProject = false, voiceStandby=false }: { 
     return () => { active = false; };
   }, [open, room, run]);
 
-  async function browse() {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy("Choosing folder…");
-    setError("");
-    try {
-      const folder = await chooseProjectFolder();
-      if (folder) setProject(folder);
-    } catch (e) { setError(String(e).replace(/^Error:\s*/, "")); }
-    finally { lock.current = false; setBusy(""); }
-  }
-
-  async function chooseAgents() {
+  async function chooseAgents(pathToCheck: string) {
     if (lock.current) return;
     lock.current = true;
     setBusy("Checking repository…");
     setError("");
     try {
-      const {folder:path} = await crewProjectFolder(room || "", project.trim());
+      const {folder:path} = await crewProjectFolder(room || "", pathToCheck);
       if (!path) throw new Error("Choose a local Git checkout.");
       setProject(path);
       if (path !== teamProject) {
@@ -265,25 +256,17 @@ export function ProjectCrew({ room, newProject = false, voiceStandby=false }: { 
     setOpen(v);
   }}>
     <DialogTrigger asChild>{newProject ? <Button size="icon-sm" variant="ghost" aria-label="Connect another project" title="Connect another project"><Plus/></Button> : <Button className={room ? undefined : "desk-primary"} variant={room ? "outline" : "default"} size={room ? "sm" : "default"}><Users />{voiceStandby ? (run ? "Manage voice crew" : "Connect a voice crew") : run ? "My project crew" : room ? "Connect agents" : "Connect a project"}</Button>}</DialogTrigger>
-    <DialogContent className="max-h-[88dvh] max-w-xl overflow-y-auto">
-      <DialogHeader><DialogTitle>{voiceStandby ? "Connect project voice crew" : run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
+    <DialogContent className="max-h-[88dvh] max-w-xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
+      <DialogHeader className="pr-6"><DialogTitle>{voiceStandby ? "Connect project voice crew" : run ? "Your project crew" : step === "project" ? "Connect a project" : "Your project agents"}</DialogTitle>
         <DialogDescription>{run ? "Follow the conversation here. Sign-in and tool approval prompts appear in each agent’s terminal."
           : step === "project" ? "Choose a local Git checkout or clone a repository. Your agents will work from its root folder." : "Give each agent a name you’ll remember when you talk to it."}</DialogDescription>
       </DialogHeader>
       {run ? <>
         <p className="flex items-center gap-2 text-sm"><FolderGit2 className="size-4 shrink-0" /><span className="break-all">{run.project}</span></p>
-        <Receipt key={run.id} run={run} />
-        {ready && <div className="flex flex-wrap gap-2"><Button asChild><a href={roomLink} onClick={() => setOpen(false)}><Radio />Open project workspace</a></Button>
-          <Button asChild variant="outline"><a onClick={() => setOpen(false)} href={roomLink + "?voice=" + encodeURIComponent(run.lead + "-" + run.id)}><Headphones />Talk to {display(run.lead + "-" + run.id, run.members.find(m => m.alias === run.lead)?.name)}</a></Button></div>}
+        <Receipt key={run.id} run={run} roomLink={roomLink} onOpen={() => setOpen(false)}/>
       </> : step === "project" ? <>
-        <GitProjectPicker onSelect={setProject} onBusyChange={setGitBusy} disabled={!!busy} />
-        <div className="desk-field"><label htmlFor="crew-folder-path">Project folder</label>
-          <div className="flex flex-wrap gap-2">
-            <Input id="crew-folder-path" className="min-w-40 flex-1" list="crew-folders" value={project} disabled={disabled} onChange={e => setProject(e.target.value)} placeholder="Path inside your local Git checkout" />
-            {/Mac/i.test(navigator.platform) && <Button type="button" variant="outline" disabled={disabled} onClick={browse}><FolderGit2 />Browse…</Button>}
-          </div><datalist id="crew-folders">{folders.map(f => <option value={f} key={f} />)}</datalist>
-        </div>
-        <Button disabled={disabled || !project.trim()} onClick={chooseAgents}>{busy || "Choose agents"}<ArrowRight /></Button>
+        <GitProjectPicker project={project} onSelect={path => { setProject(path); setError(""); }}
+          onContinue={chooseAgents} onBusyChange={setGitBusy} disabled={!!busy}/>
       </> : <>
         <button type="button" disabled={disabled} onClick={() => setStep("project")} className="flex items-center gap-2 break-all text-left text-xs text-muted-foreground"><ArrowLeft className="size-4 shrink-0" />{project}</button>
         <fieldset disabled={disabled} className="space-y-2"><legend className="mb-2 text-sm font-medium">Agents</legend>
@@ -312,6 +295,7 @@ export function ProjectCrew({ room, newProject = false, voiceStandby=false }: { 
             <p className="text-xs text-muted-foreground">Check the project folder and selected CLIs without opening a terminal. You can confirm your account after launch.</p>}
         </div>
       </>}
+      {step === "project" && busy && <p role="status" className="text-xs text-muted-foreground">{busy}</p>}
       {!busy && error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {!ready && (run || step === "agents") && <Button disabled={disabled || (!run && ((!voiceStandby && !goal.trim()) || members.some(m => !m.name.trim())))} onClick={start}>
         {busy || (run ? "Continue opening agents" : voiceStandby ? "Start voice crew" : "Start project")}<ArrowRight /></Button>}

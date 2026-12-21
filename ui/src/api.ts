@@ -430,7 +430,14 @@ export async function getActivity(
 
 // --- Behavioral metrics ("how you work") --------------------------------
 
+export interface WorkflowSignal {
+  kind: string;
+  sessions: number;
+  examples: string[];
+}
+
 export interface WorkMetrics {
+  workflow?: { prompted_sessions: number; signals: WorkflowSignal[] };
   sessions: number;
   by_tool: [string, number][];
   projects: number;
