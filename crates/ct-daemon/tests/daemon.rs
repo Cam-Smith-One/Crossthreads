@@ -432,7 +432,7 @@ fn metrics_over_the_wire() {
                 .find(|row| row.kind == "review")
                 .unwrap();
             assert_eq!(review.sessions, 1);
-            assert_eq!(review.examples, [convo.id.clone()]);
+            assert_eq!(review.examples.as_slice(), std::slice::from_ref(&convo.id));
             assert!(
                 metrics.correction_rate > 0.0,
                 "the correction should register"
