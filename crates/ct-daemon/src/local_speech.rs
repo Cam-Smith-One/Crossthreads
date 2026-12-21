@@ -1,4 +1,5 @@
 //! Local desktop dictation. Accept bounded PCM and send only its canonical WAV to the native helper.
+mod live;
 use crate::Response;
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -69,6 +70,10 @@ fn canonical_wav(encoded: &str) -> Result<Vec<u8>> {
     out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
     out.extend_from_slice(pcm);
     Ok(out)
+}
+
+pub(crate) fn live_exchange(id: &str, action: &str, pcm: Option<&str>) -> Result<Response> {
+    live::exchange(id, action, pcm)
 }
 
 pub(crate) fn status() -> Response {

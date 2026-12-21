@@ -527,6 +527,11 @@ pub enum Request {
         task: Option<String>,
         voice: Option<String>,
     },
+    LiveSpeech {
+        id: String,
+        action: String,
+        pcm: Option<String>,
+    },
     TranscribeLocalSpeech {
         wav: String,
     },
@@ -1037,6 +1042,10 @@ pub enum Response {
     },
     PocketTtsAudio {
         wav: String,
+    },
+    LiveSpeechTranscript {
+        text: String,
+        done: bool,
     },
     LocalSpeechTranscript {
         text: String,

@@ -5,8 +5,8 @@ import { AgentMark } from "@/components/AgentMark";
 import * as React from "react";
 import { ArrowLeft, ArrowLeftRight, ArrowUp, Bookmark, Headphones, ListTodo, Mic, MicOff, Paperclip, Pencil, Phone, PhoneOff, Square, Trash2, Users, Volume2, Workflow, X } from "lucide-react";
 import { createPortal } from "react-dom";
-import { dismissFactoryCall, endFactoryCall, factoryCallSnapshot, finishFactoryTurn, skipFactoryAudio, startFactoryCall, subscribeFactoryCall } from "@/lib/factoryCall";
-import { workerConsultationOpen, consultationAction } from "@/lib/factoryConversation";
+import { dismissFactoryCall, endFactoryCall, factoryCallSnapshot, finishFactoryTurn, resumeFactoryAudio, skipFactoryAudio, startFactoryCall, subscribeFactoryCall } from "@/lib/factoryCall";
+import { workerConsultationOpen, consultationAction, factoryRoleActivity } from "@/lib/factoryConversation";
 import { FactoryCard } from "./FactoryCard";
 import { Picker } from "./Picker";
 import { projectRoster } from "@/lib/projectRoster";
@@ -16,6 +16,7 @@ import { PromptBox, PromptBoxActionsMenu } from "./PromptBox";
 import { appendTranscript, autoGrowTextarea, isModifierSubmitKeyEvent, isNonImeKey } from "@/lib/bbComposer";
 import { useGrokBot } from "./GrokBot";
 import { captureLocalSpeech, localSpeechSeconds } from "@/lib/localSpeech";
+import { listen } from "@/lib/factoryCallAudio";
 import { factoryVoiceTurn, type FactoryRunSummary, openProjectBrowser, localSpeechStatus, transcribeLocalSpeech, createWorkspaceTask, assignGrokBot, getRoomProviders, sendProviderTurn, type RoomProvider, postToRoom, type RoomView, type RoomMessage } from "@/api";
 import { PROVIDERS } from "./ModelParticipant";
 import { contextText, taskRoomLink, type ConversationContext } from "@/lib/reviewConversation";
@@ -80,6 +81,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
   const consultRequest=React.useRef<{payload:string;id:string}|null>(null);
   const continuedInChat=React.useRef("");
   const consultOpen=workerConsultationOpen(taskRun) && taskRun?.id!==returnSent;
+  const activity=taskRun ? factoryRoleActivity(taskRun) : [];
   const workerName=taskRun?.record && label(taskRun.record.worker);
   const leadName=taskRun?.record && label(taskRun.record.lead);
   const call=React.useSyncExternalStore(subscribeFactoryCall,factoryCallSnapshot);
@@ -399,17 +401,24 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     const capture:{controller:AbortController;stop?:()=>void}={controller};
     localCapture.current=capture;setRecording(true);setLocalPhase("requesting");setInterim("");setNotice("");
     try {
-      const wav=await captureLocalSpeech(controller.signal,stop=>{capture.stop=stop;setLocalPhase("recording");},{endOnSilence:direct});
-      if(controller.signal.aborted)return;
-      capture.stop=undefined;setLocalPhase("transcribing");
-      const result=await transcribeLocalSpeech(wav,controller.signal);
+      const ready=(stop:()=>void)=>{capture.stop=stop;setLocalPhase("recording");};
+      const transcribing=()=>{capture.stop=undefined;setLocalPhase("transcribing");};
+      let text: string;
+      if(direct){
+        text=await listen("local",controller.signal,ready,transcribing,()=>{},setInterim);
+      }else{
+        const wav=await captureLocalSpeech(controller.signal,ready);
+        controller.signal.throwIfAborted();
+        transcribing();
+        text=(await transcribeLocalSpeech(wav,controller.signal)).text;
+      }
       if(controller.signal.aborted || !live.current)return;
-      if(!result.text?.trim())throw new Error("No words were recognized. Try again or type your brief.");
-      applyTranscript(result.text.trim(),direct);
+      if(!text?.trim())throw new Error("No words were recognized. Try again or type your brief.");
+      applyTranscript(text.trim(),direct);
     } catch(e) {
       if(!controller.signal.aborted && live.current)speechFailure(e instanceof DOMException ? e.name : "Local dictation: "+String(e).replace(/^Error:\s*/,""));
     } finally {
-      if(localCapture.current===capture){localCapture.current=null;setLocalPhase(null);setRecording(false);}
+      if(localCapture.current===capture){localCapture.current=null;setLocalPhase(null);setRecording(false);setInterim("");}
     }
   }
   function dictate(direct = false) {
@@ -433,9 +442,9 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
     },12000);
     session.onresult = (e) => {
       window.clearTimeout(speechStartTimer.current);
-      const transcript = Array.from(e.results, result => result[0].transcript).join(" ").trim();
-      spoken = transcript;
-      setInterim(transcript);
+      const rows = Array.from(e.results);
+      spoken = rows.filter(row=>row.isFinal!==false).map(row=>row[0].transcript).join(" ").trim();
+      setInterim(rows.map(row=>row[0].transcript).join(" ").trim());
     };
     session.onerror = e=>{failed=true;spoken="";setInterim("");speechFailure(e.error==="network" ? "The browser speech service could not connect. Check the speech service below or type your message." : e.error);};
     session.onend = () => {
@@ -649,23 +658,25 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
         </span>
         {call.phase==="listening" && call.level!==undefined && <meter className="factory-mic-meter work-pattern-meter" min={0} max={100} value={call.level} aria-label="Live microphone level"/>}
         {call.phase==="listening" && <Button type="button" size="sm" variant="secondary" onClick={finishFactoryTurn}><Square/>Done speaking</Button>}
-        {(call.phase==="preparing" || call.phase==="speaking") && <Button type="button" size="sm" variant="ghost" onClick={skipFactoryAudio}>Skip audio</Button>}
+        {(call.phase==="preparing" || call.phase==="speaking") && <Button type="button" size="sm" variant="ghost" onClick={skipFactoryAudio}>{call.phase==="speaking" ? "Interrupt" : "Skip audio"}</Button>}
         <Button type="button" size="sm" variant="outline" onClick={endFactoryCall}><PhoneOff/>{call.task ? "Continue in chat" : "End audio"}</Button>
       </div>
-      {(call.confirmation || call.transcript) && <div className="factory-voice-receipt">
+      {call.caption && <div className="factory-voice-receipt" aria-label="Live transcript"><strong>Live transcript</strong><span>{call.caption}</span></div>}
+      {(call.confirmation || (!call.caption && call.transcript)) && <div className="factory-voice-receipt">
         <strong>{call.confirmation ? "Brief" : "Heard"}</strong>
         <span>{call.confirmation ? call.draft : call.transcript}</span>
         {call.confirmation && <p>{call.confirmation}</p>}
       </div>}
     </section> : inCall ? <section className="voice-bar" aria-label="Voice" data-live="">
       <span className="voice-bar-icon"><AgentMark agent={target}/></span>
-      <span className="voice-bar-text"><strong>{label(target)}</strong><small>{callState}</small></span>
+      <span className="voice-bar-text"><strong>{label(target)}</strong><small>{interim || callState}</small></span>
       <span className="voice-level" data-on={recording || callTurn==="playing" || undefined} aria-hidden><i/><i/><i/><i/></span>
       {available.length>1 && <Picker label="Talk to another agent" value={target} side="top" align="end" onChange={switchVoiceAgent} className="voice-bar-switch"
         options={available.map(a=>({value:a.name,label:voiceName(a),detail:a.name===callLead?"lead · "+a.status:a.status,icon:<AgentMark agent={a.name}/>}))}>
         <ArrowLeftRight size={14} aria-hidden/><span>Switch</span></Picker>}
       <Button type="button" size="sm" variant="ghost" aria-pressed={callTurn==="paused"} disabled={sending} onClick={mute}>
         {callTurn==="paused" ? <><Mic/>Unmute</> : <><MicOff/>Mute</>}</Button>
+      {callTurn==="playing" && <Button type="button" size="sm" variant="ghost" onClick={()=>{++playbackGeneration.current;output.stop();setCallTurn("ready");}}>Interrupt</Button>}
       <Button type="button" size="sm" variant="outline" onClick={endCall}><PhoneOff/>Continue in chat</Button>
     </section> : panel==="voice" && <section className="voice-bar" aria-label="Voice">
       <span className="voice-bar-icon"><Headphones size={15}/></span>
@@ -681,12 +692,17 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       <button type="button" className="ct-icon-button" aria-label="Close voice" onClick={()=>setPanel(null)}><X size={15}/></button>
     </section>}
 
-    {canUseModels && !context?.review && !inCall && (taskRun?.voice_handoff || consultation) && <section className="voice-bar" aria-label="Factory worker consultation">
+    {activity.length>0 && context && !context.review && <ul className="factory-agent-activity" aria-label="Factory agent activity">
+      {activity.map(item=><li key={item.role}><AgentMark agent={item.agent}/><span><strong>{label(item.agent)}</strong><small>{item.role} · {item.status}</small></span></li>)}
+    </ul>}
+    {canUseModels && !context?.review && !inCall && !call.active && (taskRun?.voice_handoff || consultation) && <section className="voice-bar" aria-label="Factory worker consultation">
       <span className="voice-bar-icon"><AgentMark tech="codex"/></span>
       <span className="voice-bar-text"><strong>{workerName || "Worker"} consultation</strong><small>{consultOpen ? "Review is paused. Ask about this implementation until "+new Date(taskRun!.voice_until!*1000).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"})+"." :
         taskRun?.voice_phase==="returning" || (taskRun?.voice_phase==="worker" && returnSent===taskRun.id) ? "Returning the conversation to "+leadName+"." :
         taskRun?.status==="running" && (!taskRun.voice_phase || taskRun.voice_phase==="waiting_worker") ? "The worker is implementing. Questions open here before review." :
         taskRun ? "Closed. Follow the task thread for the review." : "Checking…"}</small></span>
+      {consultOpen && voiceSupported && taskRun && <Button type="button" size="sm" variant="ghost" disabled={sending || recording}
+        onClick={()=>{output.stop();setReadAloud(false);void resumeFactoryAudio(room.room,taskRun,engine,output.engine,label);}}><Headphones/>Resume voice</Button>}
       {consultOpen && !consultation && <Button type="button" size="sm" disabled={sending || recording} onClick={()=>{setConsultId(taskRun!.id);changeRoute([taskRun!.record!.worker]);setPanel(null);setMention(null);input.current?.focus();}}>Ask {workerName}</Button>}
       {consultOpen && <Button type="button" size="sm" variant="outline" disabled={sending || recording} onClick={returnToFactoryLead}><ArrowLeft/>{consultation && draft.trim() ? "Send and return to " : "Return to "}{leadName}</Button>}
       {consultation && <Button type="button" size="sm" variant="ghost" disabled={sending || recording} onClick={()=>{setConsultId("");setSpeechActors([]);setReadAloud(false);changeRoute([""]);}}>Done</Button>}

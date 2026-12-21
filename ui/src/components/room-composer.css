@@ -171,3 +171,8 @@
 .factory-voice-receipt { display:flex; flex-wrap:wrap; gap:4px 8px; max-height:8rem; overflow:auto; border-radius:8px; padding:8px 12px; background:hsl(var(--muted) / .55); font-size:12px; overflow-wrap:anywhere; }
 .factory-voice-receipt span { flex:1; min-width:0; }
 .factory-voice-receipt p { flex-basis:100%; color:hsl(var(--muted-foreground)); }
+
+.factory-agent-activity { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr)); gap:6px; }
+.factory-agent-activity li { display:flex; align-items:center; gap:7px; min-width:0; padding:6px 8px; border:1px solid hsl(var(--border)); border-radius:8px; font-size:12px; }
+.factory-agent-activity li span { display:grid; min-width:0; overflow-wrap:anywhere; }
+.factory-agent-activity small { color:hsl(var(--muted-foreground)); }

@@ -8,7 +8,7 @@ import {taskRoomLink} from "./reviewConversation";
 type Setup=Omit<FactoryBrief,"brief"|"request_id">;
 type Phase = "waiting" | "opening" | "listening" | "transcribing" | "preparing" | "speaking";
 type Call={active:boolean;room:string;status:string;draft:string;task?:string;run?:string;launching?:boolean;
-  phase:Phase; level?:number; transcript?:string; confirmation?:string};
+  phase:Phase; level?:number; transcript?:string; caption?:string; confirmation?:string};
 const idle:Call={active:false,room:"",status:"",draft:"",phase:"waiting"};
 let state=idle;
 let controller:AbortController|undefined;
@@ -37,7 +37,15 @@ function sleep(signal:AbortSignal){
 }
 export function callCommand(words:string){return words.normalize("NFKC").trim().toLocaleLowerCase().replace(/[.!?,]+$/,"").trim();}
 const closing=new Set(["end call","end the call","hang up","cancel call"]);
-export async function startFactoryCall(setup:Setup,service:FactorySpeechService,existingBrief:string,onReady?: (task:string)=>Promise<boolean>,output:VoiceOutput="system"){
+export function resumeFactoryAudio(room:string,run:FactoryRunSummary,service:FactorySpeechService,output:VoiceOutput,display:(name:string)=>string){
+  if(!run.task || !run.record || !workerConsultationOpen(run))return;
+  const {lead,worker,reviewer}=run.record;
+  return factoryAudio({room,project:"",lead:display(lead),worker:display(worker),reviewer:display(reviewer)},service,"",undefined,output,{id:run.id,task:run.task});
+}
+export function startFactoryCall(setup:Setup,service:FactorySpeechService,existingBrief:string,onReady?: (task:string)=>Promise<boolean>,output:VoiceOutput="system"){
+  return factoryAudio(setup,service,existingBrief,onReady,output);
+}
+async function factoryAudio(setup:Setup,service:FactorySpeechService,existingBrief:string,onReady:((task:string)=>Promise<boolean>)|undefined,output:VoiceOutput,resume?:{id:string;task:string}){
   if(controller)return;
   const current=new AbortController(),signal=current.signal;
   let playback=new SpeechOutput(output);
@@ -48,7 +56,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
   const hide=()=>{if(document.hidden)endFactoryCall();};
   window.addEventListener("hashchange",leave);window.addEventListener("pagehide",endFactoryCall);document.addEventListener("visibilitychange",hide);
   window.dispatchEvent(new CustomEvent("ct-voice-busy",{detail:true}));
-  update({...idle,active:true,room:setup.room});
+  update({...idle,active:true,room:setup.room,run:resume?.id,task:resume?.task});
   const sayLine=async(text:string,voice?:PocketVoice)=>{
     signal.throwIfAborted();
     const line=new AbortController();
@@ -72,7 +80,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
   const hear=async(prompt:string)=>{
     for(let attempt=0;attempt<3;attempt++){
       signal.throwIfAborted();
-      update({status:prompt,phase:"opening",level:undefined});
+      update({status:prompt,phase:"opening",level:undefined,caption:undefined});
       let finish:(()=>void)|undefined;
       let text:string;
       try {
@@ -81,14 +89,15 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
           finishTurn=finish;
           update({phase:"listening"});
         },()=>update({phase:"transcribing",level:undefined}),
-        level=>{if(state.phase==="listening")update({level:Math.min(100,Math.round(level*2500))});});
+        level=>{if(state.phase==="listening")update({level:Math.min(100,Math.round(level*2500))});},
+        caption=>{if(!signal.aborted && caption!==state.caption)update({caption});});
       } finally {
         if(finishTurn===finish)finishTurn=undefined;
       }
       signal.throwIfAborted();
       update({phase:"waiting",level:undefined});
       if(closing.has(callCommand(text))){endFactoryCall();signal.throwIfAborted();}
-      if(text){update({transcript:text});return text;}
+      if(text){update({transcript:text,caption:undefined});return text;}
       prompt="I didn’t hear any words. Try again when Listening appears.";
     }
     throw new Error("No words were detected. Use Microphone check to see which input Crossthreads hears.");
@@ -111,42 +120,50 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
     return run;
   };
   try{
-    let brief=existingBrief.trim();
-    for(;;){
-      if(!brief)brief=await hear("Tell "+setup.lead+" what you’d like to build.");
-      update({draft:brief,transcript:brief});
-      if(new TextEncoder().encode(brief).length>8000)throw new Error("Shorten the brief to 8,000 UTF-8 bytes.");
-      update({confirmation:"After independent review, the run may execute checks, push the branch, and open a draft PR against "+setup.expected_base+"."});
-      const readback=brief.length<=120 ? "I heard: "+brief.replace(/[.!?]+$/,"")+". " : "Review your brief on screen. ";
-      await sayLine(readback+"This can run checks, push the branch and open a draft PR against "+setup.expected_base+". Say confirm factory run, or change brief.");
-      const answer=callCommand(await hear("Say “confirm factory run” or “change brief”."));
-      if(answer==="confirm factory run" || answer==="confirm the factory run")break;
-      if(answer==="change brief" || answer==="replace brief"){brief="";update({draft:"",transcript:undefined,confirmation:undefined});}
-    }
-    signal.throwIfAborted();update({status:"Starting your confirmed run…",phase:"waiting",launching:true,confirmation:undefined,transcript:undefined});
-    const request={...setup,brief,voice_handoff:true};
-    const storageKey="ct-factory-attempt:"+setup.room, payload=JSON.stringify(request);
-    let requestId=crypto.randomUUID();
-    try{
-      const previous=JSON.parse(sessionStorage.getItem(storageKey) || "null");
-      if(previous?.payload===payload && typeof previous.id==="string")requestId=previous.id;
-      sessionStorage.setItem(storageKey,JSON.stringify({payload,id:requestId}));
-    }catch{/* Storage is optional. */}
-    const {id}=await deliver(()=>startFactoryRun({...request,request_id:requestId}));
-    if(id)try{sessionStorage.removeItem(storageKey);}catch{/* Storage is optional. */}
-    if(signal.aborted && id && generation===ownGeneration)update({run:id,draft:"",launching:false,status:"Call ended. The confirmed factory run was accepted and will appear in project tasks."});
-    signal.throwIfAborted();if(!id)throw new Error("The factory did not return a run ID.");
-    update({run:id,draft:"",launching:false,status:"Waiting for "+setup.lead+" to assign the task…"});
+    let id:string;
     let run:FactoryRunSummary;
-    for(;;){
+    if(resume){
+      id=resume.id;
       run=await snapshot();
-      if(run.task && (!onReady || await onReady(run.task))){signal.throwIfAborted();break;}
-      await sleep(signal);
+      if(!workerConsultationOpen(run))throw new Error("The worker consultation has closed.");
+    }else{
+      let brief=existingBrief.trim();
+      for(;;){
+        if(!brief)brief=await hear("Tell "+setup.lead+" what you’d like to build.");
+        update({draft:brief,transcript:brief});
+        if(new TextEncoder().encode(brief).length>8000)throw new Error("Shorten the brief to 8,000 UTF-8 bytes.");
+        update({confirmation:"After independent review, the run may execute checks, push the branch, and open a draft PR against "+setup.expected_base+"."});
+        const readback=brief.length<=120 ? "I heard: "+brief.replace(/[.!?]+$/,"")+". " : "Review your brief on screen. ";
+        await sayLine(readback+"This can run checks, push the branch and open a draft PR against "+setup.expected_base+". Say confirm factory run, or change brief.");
+        const answer=callCommand(await hear("Say “confirm factory run” or “change brief”."));
+        if(answer==="confirm factory run" || answer==="confirm the factory run")break;
+        if(answer==="change brief" || answer==="replace brief"){brief="";update({draft:"",transcript:undefined,confirmation:undefined});}
+      }
+      signal.throwIfAborted();update({status:"Starting your confirmed run…",phase:"waiting",launching:true,confirmation:undefined,transcript:undefined});
+      const request={...setup,brief,voice_handoff:true};
+      const storageKey="ct-factory-attempt:"+setup.room, payload=JSON.stringify(request);
+      let requestId=crypto.randomUUID();
+      try{
+        const previous=JSON.parse(sessionStorage.getItem(storageKey) || "null");
+        if(previous?.payload===payload && typeof previous.id==="string")requestId=previous.id;
+        sessionStorage.setItem(storageKey,JSON.stringify({payload,id:requestId}));
+      }catch{/* Storage is optional. */}
+      const {id:accepted}=await deliver(()=>startFactoryRun({...request,request_id:requestId}));
+      if(accepted)try{sessionStorage.removeItem(storageKey);}catch{/* Storage is optional. */}
+      if(signal.aborted && accepted && generation===ownGeneration)update({run:accepted,draft:"",launching:false,status:"Call ended. The confirmed factory run was accepted and will appear in project tasks."});
+      signal.throwIfAborted();if(!accepted)throw new Error("The factory did not return a run ID.");
+      id=accepted;
+      update({run:id,draft:"",launching:false,status:"Waiting for "+setup.lead+" to assign the task…"});
+      for(;;){
+        run=await snapshot();
+        if(run.task && (!onReady || await onReady(run.task))){signal.throwIfAborted();break;}
+        await sleep(signal);
+      }
     }
     const task=run.task!;
     allowedHash=taskRoomLink(setup.room,task);update({task});
     location.hash=allowedHash;
-    let last=0;
+    let last=resume ? Math.max(0,...(await getTaskMessages(setup.room,task,undefined,1)).map(row=>row.id)) : 0;
     async function replies(author:string){
       const rows=await getTaskMessages(setup.room,task);
       signal.throwIfAborted();
@@ -162,7 +179,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       return rows.length>0;
     }
     let greetingRead=false;
-    for(;;){
+    while(!resume){
       run=await snapshot();
       if(run.record?.lead && !greetingRead){
         greetingRead=await play(run.record.lead,setup.lead,"lead");
@@ -175,10 +192,10 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       await sleep(signal);
     }
     const worker=run.record!.worker, lead=run.record!.lead;
-    await sayLine(setup.worker+" is ready. Say “switch to "+setup.worker+"” to join the worker, or “return to lead” to continue review.");
+    if(!resume)await sayLine(setup.worker+" is ready. Say “switch to "+setup.worker+"” to join the worker, or “return to lead” to continue review.");
     const leadCommands=new Set(["return to lead","return to the lead","return to "+callCommand(setup.lead),"switch to "+callCommand(setup.lead),"back to "+callCommand(setup.lead),"go back to "+callCommand(setup.lead)]);
     const workerCommands=new Set(["switch to codex","switch to code x","talk to codex","talk to code x","switch to worker","switch to the worker","switch to "+callCommand(setup.worker),"talk to "+callCommand(setup.worker)]);
-    let joined=false;
+    let joined=Boolean(resume);
     for(;;){
       if(!workerConsultationOpen(await snapshot()))throw new Error("The worker consultation has closed.");
       let verifying=false,watching=true;
