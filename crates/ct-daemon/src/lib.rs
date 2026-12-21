@@ -625,6 +625,9 @@ impl Daemon {
                 pocket_tts::synthesize(&text, voice.as_deref()).unwrap_or_else(err)
             }
             Request::LocalSpeechStatus => local_speech::status(),
+            Request::LiveSpeech { id, action, pcm } => {
+                local_speech::live_exchange(&id, &action, pcm.as_deref()).unwrap_or_else(err)
+            }
             Request::TranscribeLocalSpeech { wav } => {
                 local_speech::transcribe(&wav).unwrap_or_else(err)
             }

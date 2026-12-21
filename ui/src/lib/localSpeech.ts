@@ -24,14 +24,14 @@ export function speechWav(samples:Float32Array, inputRate:number):Uint8Array {
   }
   return bytes;
 }
-function asBase64(bytes:Uint8Array) {
+export function asBase64(bytes:Uint8Array) {
   const chunks=[];
   for(let i=0;i<bytes.length;i+=8192)chunks.push(String.fromCharCode(...bytes.subarray(i,i+8192)));
   return btoa(chunks.join(""));
 }
 
 /** Open the microphone only from an explicit user gesture, and release it before transcription. */
-export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>void)=>void, options:{endOnSilence?:boolean; onLevel?:(level:number)=>void; pauseSeconds?:number; trimSilence?:boolean}={}):Promise<string> {
+export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>void)=>void, options:{endOnSilence?:boolean; onLevel?:(level:number)=>void; pauseSeconds?:number; trimSilence?:boolean; onChunk?:(audio:Uint8Array)=>void}={}):Promise<string> {
   const abort=()=>new DOMException("Dictation cancelled","AbortError");
   if(signal.aborted)throw abort();
   let context:AudioContext;
@@ -70,11 +70,11 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
     });
     [stream]=await Promise.race([Promise.all([requested,resumed]),startupDeadline]);
     if(signal.aborted)throw abort();
-    await Promise.race([context.audioWorklet.addModule("/local-speech-capture.js?v=3"),startupDeadline]);
+    await Promise.race([context.audioWorklet.addModule("/local-speech-capture.js?v=4"),startupDeadline]);
     window.clearTimeout(permissionTimer);
     if(signal.aborted)throw abort();
     const source=context.createMediaStreamSource(stream);
-    node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit",processorOptions:{endOnSilence:options.endOnSilence === true,reportLevel:!!options.onLevel,pauseSeconds:options.pauseSeconds,trimSilence:options.trimSilence}});
+    node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit",processorOptions:{endOnSilence:options.endOnSilence === true,reportLevel:!!options.onLevel,pauseSeconds:options.pauseSeconds,trimSilence:options.trimSilence,streamAudio:!!options.onChunk}});
     const capture=node;
     const samples=await new Promise<Float32Array>((resolve,reject)=>{
       rejectAudio=reject;
@@ -88,6 +88,7 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
       capture.port.onmessage=e=>{
         if(e.data === "no-speech") reject(new DOMException("No speech detected.","NoSpeechError"));
         else if (typeof e.data?.level === "number") options.onLevel?.(e.data.level);
+        else if (e.data?.audio instanceof Float32Array) options.onChunk?.(speechWav(e.data.audio,context.sampleRate).subarray(44));
         else resolve(e.data as Float32Array);
       };
       capture.onprocessorerror=()=>reject(new Error("The microphone capture failed."));

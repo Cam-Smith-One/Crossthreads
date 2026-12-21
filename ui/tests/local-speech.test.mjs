@@ -101,4 +101,12 @@ test("hands-free capture ends after a sentence and skips quiet turns", () => {
   feed(faster,2,.0004);feed(faster,.5,.02);feed(faster,.95,.0004);
   assert.equal(sent.length,before+1,"factory capture should end before the default 1.25s pause");
   assert(sent[before].length<1.15*16000,"factory transcription receives the spoken turn with brief padding");
+
+  const streaming=new Recorder({processorOptions:{streamAudio:true}});
+  const start=sent.length;
+  feed(streaming,.2,.02);
+  assert(sent[start].audio.length>0,"a chunk is available before capture stops");
+  streaming.port.onmessage({data:"finish"});
+  const parts=sent.slice(start,-1);
+  assert.equal(parts.reduce((length,part)=>length+part.audio.length,0),sent.at(-1).length);
 });

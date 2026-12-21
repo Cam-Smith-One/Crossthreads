@@ -1333,6 +1333,8 @@ export const openProjectBrowser = (room:string,task?:string,voice?:string,factor
 export const pocketTtsStatus = (signal?:AbortSignal) => rpc<{available:boolean}>({op:"pocket_tts_status"},signal);
 export const synthesizePocketSpeech = (text:string,signal?:AbortSignal,voice?:PocketVoice) => rpc<{wav:string}>({op:"pocket_tts_synthesize",text,voice},signal);
 export const localSpeechStatus = () => rpc<{available:boolean}>({op:"local_speech_status"});
+export const liveSpeech = (id:string,action:"start"|"append"|"finish"|"poll"|"cancel",signal:AbortSignal,pcm?:string) =>
+  rpc<{text:string;done:boolean}>({op:"live_speech",id,action,pcm},signal);
 export const transcribeLocalSpeech = (wav:string, signal:AbortSignal) => rpc<{text:string}>({op:"transcribe_local_speech",wav},signal);
 
 export interface FactoryRecord {
