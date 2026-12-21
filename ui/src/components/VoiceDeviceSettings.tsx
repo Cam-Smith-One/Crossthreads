@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Volume2 } from "lucide-react";
 import { localSpeechStatus } from "@/api";
 import { useSpeechOutput } from "./useSpeechOutput";
+import { MicrophoneTest } from "./MicrophoneTest";
 import { Picker } from "./Picker";
 import { Button } from "./ui/button";
 import { speechServicePreference, saveSpeechService, type SpeechService } from "@/lib/speechService";
@@ -32,6 +33,7 @@ export function VoiceDeviceSettings({ desktop }: { desktop: boolean }) {
         { value: "browser", label: "Browser speech service", detail: browserSpeech ? "Your browser may send audio to its provider" : "Not supported in this browser", disabled: !browserSpeech },
       ]} />
     </div>
+    {local && <MicrophoneTest/>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="font-medium">Voice output</p><p className="text-sm text-muted-foreground">How agent replies are read aloud.</p></div>
       <div className="flex items-center gap-2">

@@ -53,7 +53,7 @@ export async function startFactoryCall(setup:Setup,service:FactorySpeechService,
       if(text)return text;
       if(attempt===0)await sayLine("I didn’t hear you. Speak after the microphone opens.");
     }
-    throw new Error("The call ended after no speech was detected.");
+    throw new Error("No words were detected. Use Microphone check to see which input Crossthreads hears.");
   };
   async function deliver<T>(operation:()=>Promise<T>){
     try{return await operation();}

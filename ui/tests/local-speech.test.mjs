@@ -88,4 +88,11 @@ test("hands-free capture ends after a sentence and skips quiet turns", () => {
   assert(sent[0].length<3.2*16000);
   const idle=listen();feed(idle,1,.001);feed(idle,.025,.07);feed(idle,12,.001);
   assert.equal(sent[1],"no-speech");
+  const quietSpeech=listen();feed(quietSpeech,.4,.0004);feed(quietSpeech,.45,.0025);feed(quietSpeech,1.35,.0004);
+  assert.equal(sent.length,3);
+  assert(sent[2].length>0,"quiet speech should reach transcription");
+  const meter=new Recorder({processorOptions:{reportLevel:true}});
+  feed(meter,.25,.02);
+  assert(sent.length>=5);
+  assert(sent.slice(3).every(message => Math.abs(message.level-.02)<.00001));
 });

@@ -668,7 +668,7 @@ export function RoomComposer({ taskRun, factoryStart=false, factoryMic=false, co
       {assignedTasks.filter(t => !context || t.id === context.taskId).map(t => <Button key={t.id} type="button" size="sm" variant="outline" disabled={sending || recording} onClick={() => answerTask(t.id, t.owner)}>Send task to model · {t.title}</Button>)}
     </div>}
     {callHere && !call.active && call.status && <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
-      <span>{call.status}</span>{call.draft && <Button type="button" size="sm" variant="outline" onClick={()=>{setDraft(call.draft);dismissFactoryCall();input.current?.focus();}}>Use transcript in draft</Button>}
+      <span>{call.status}</span>{call.status.includes("Microphone check") && <Button type="button" size="sm" variant="outline" onClick={()=>{setFactoryCard({brief:call.draft});dismissFactoryCall();}}>Reopen voice setup</Button>}{call.draft && <Button type="button" size="sm" variant="outline" onClick={()=>{setDraft(call.draft);dismissFactoryCall();input.current?.focus();}}>Use transcript in draft</Button>}
       <button type="button" onClick={dismissFactoryCall} className="underline">Dismiss</button></div>}
     {parked && <div className="room-parked"><Bookmark size={13}/><small>Saved</small><span title={parked.text}>{parked.text}</span>
       <button type="button" disabled={sending || recording} title="Edit saved draft" aria-label="Edit saved draft" onClick={()=>{

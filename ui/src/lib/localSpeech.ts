@@ -1,3 +1,5 @@
+import { microphonePreference } from "./speechService.ts";
+
 const rate = 16000;
 export const localSpeechSeconds = 40;
 
@@ -29,7 +31,7 @@ function asBase64(bytes:Uint8Array) {
 }
 
 /** Open the microphone only from an explicit user gesture, and release it before transcription. */
-export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>void)=>void, options:{endOnSilence?:boolean}={}):Promise<string> {
+export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>void)=>void, options:{endOnSilence?:boolean; onLevel?:(level:number)=>void}={}):Promise<string> {
   const abort=()=>new DOMException("Dictation cancelled","AbortError");
   if(signal.aborted)throw abort();
   let context:AudioContext;
@@ -51,11 +53,16 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
     // Resume while the original microphone gesture is active (including on WebKit).
     const resumed=context.resume();
     void resumed.catch(()=>{});
-    const requested=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true},video:false}).then(media=>{
+    const deviceId = microphonePreference();
+    const requested=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,autoGainControl:true,
+      ...(deviceId ? {deviceId:{exact:deviceId}} : {})},video:false}).then(media=>{
       if(abandoned || signal.aborted){media.getTracks().forEach(track=>track.stop());throw abort();}
       // Retain the stream before resolving so even a timeout racing this microtask closes it.
       stream=media;
       return media;
+    },error=>{
+      if(deviceId && ["NotFoundError","OverconstrainedError"].includes(error?.name))throw new Error("The selected microphone is unavailable. Choose another in Settings → Voices.");
+      throw error;
     });
     const startupDeadline=new Promise<never>((_,reject)=>{
       rejectAudio=reject;
@@ -63,11 +70,11 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
     });
     [stream]=await Promise.race([Promise.all([requested,resumed]),startupDeadline]);
     if(signal.aborted)throw abort();
-    await Promise.race([context.audioWorklet.addModule("/local-speech-capture.js"),startupDeadline]);
+    await Promise.race([context.audioWorklet.addModule("/local-speech-capture.js?v=2"),startupDeadline]);
     window.clearTimeout(permissionTimer);
     if(signal.aborted)throw abort();
     const source=context.createMediaStreamSource(stream);
-    node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit",processorOptions:{endOnSilence:options.endOnSilence === true}});
+    node=new AudioWorkletNode(context,"ct-local-speech-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit",processorOptions:{endOnSilence:options.endOnSilence === true,reportLevel:!!options.onLevel}});
     const capture=node;
     const samples=await new Promise<Float32Array>((resolve,reject)=>{
       rejectAudio=reject;
@@ -80,6 +87,7 @@ export async function captureLocalSpeech(signal:AbortSignal, onReady:(stop:()=>v
       };
       capture.port.onmessage=e=>{
         if(e.data === "no-speech") reject(new DOMException("No speech detected.","NoSpeechError"));
+        else if (typeof e.data?.level === "number") options.onLevel?.(e.data.level);
         else resolve(e.data as Float32Array);
       };
       capture.onprocessorerror=()=>reject(new Error("The microphone capture failed."));
