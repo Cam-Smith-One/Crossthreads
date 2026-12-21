@@ -6,7 +6,9 @@ class LocalSpeechCapture extends AudioWorkletProcessor {
     this.length = 0;
     this.finished = false;
     this.endOnSilence = options?.processorOptions?.endOnSilence === true;
-    this.noiseFloor = 0.002;
+    this.noiseFloor = 0.0005;
+    this.reportLevel = options?.processorOptions?.reportLevel === true;
+    this.nextLevel = 0;
     this.voicedSamples = 0;
     this.lastVoice = 0;
     this.heardVoice = false;
@@ -18,11 +20,8 @@ class LocalSpeechCapture extends AudioWorkletProcessor {
     const samples = this.samples.slice(0,this.length);
     this.port.postMessage(samples, [samples.buffer]);
   }
-  detectPause(frame) {
-    let energy = 0;
-    for (const sample of frame) energy += sample * sample;
-    const rms = Math.sqrt(energy / frame.length);
-    const threshold = Math.max(0.005, this.noiseFloor * 3);
+  detectPause(frame, rms) {
+    const threshold = Math.max(0.0015, this.noiseFloor * 3);
     if (rms >= threshold) {
       if (this.length - this.lastVoice > sampleRate * 0.2) this.voicedSamples = 0;
       this.lastVoice = this.length;
@@ -46,7 +45,16 @@ class LocalSpeechCapture extends AudioWorkletProcessor {
       const count=Math.min(mono.length,this.samples.length-this.length);
       this.samples.set(mono.subarray(0,count),this.length);
       this.length+=count;
-      if (this.endOnSilence && count) this.detectPause(mono);
+      if ((this.endOnSilence || this.reportLevel) && count) {
+        let energy = 0;
+        for (const sample of mono) energy += sample * sample;
+        const rms = Math.sqrt(energy / mono.length);
+        if (this.reportLevel && this.length >= this.nextLevel) {
+          this.port.postMessage({level:rms});
+          this.nextLevel = this.length + sampleRate / 10;
+        }
+        if (this.endOnSilence) this.detectPause(mono,rms);
+      }
       if (this.length === this.samples.length) this.finish();
     }
     return !this.finished;

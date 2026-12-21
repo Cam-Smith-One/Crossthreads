@@ -8,6 +8,7 @@ import { factoryRuns, type RoomView } from "@/api";
 import { FactoryFields, useFactoryRun } from "./FactoryBrief";
 import { followFactoryTask } from "@/lib/followFactoryTask";
 import { taskRoomLink } from "@/lib/reviewConversation";
+import { MicrophoneTest } from "./MicrophoneTest";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/input";
 
@@ -26,6 +27,7 @@ export function FactoryCard({ room, brief: initialBrief, canCall, onClose, onSta
   const run = useFactoryRun(room.room, true);
   const [brief, setBrief] = React.useState(initialBrief);
   const [busy, setBusy] = React.useState(false);
+  const [testingMic, setTestingMic] = React.useState(false);
   const [error, setError] = React.useState("");
   const follow = React.useRef<AbortController>();
   React.useEffect(() => () => follow.current?.abort(), []);
@@ -59,13 +61,17 @@ export function FactoryCard({ room, brief: initialBrief, canCall, onClose, onSta
     <FactoryFields room={room} run={run} busy={busy} />
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     <footer>
-      <Button type="button" size="sm" disabled={busy || !brief.trim() || tooLong || !run.allowed || !!run.issue || run.finding || !run.selected} onClick={start}>
+      <Button type="button" size="sm" disabled={busy || testingMic || !brief.trim() || tooLong || !run.allowed || !!run.issue || run.finding || !run.selected} onClick={start}>
         <Workflow />{busy ? "Starting…" : "Start run"}</Button>
-      {canCall && <Button type="button" size="sm" variant="outline" disabled={busy || !run.selected || run.finding || !!run.issue}
+      {canCall && <Button type="button" size="sm" variant="outline" disabled={busy || testingMic || !run.selected || run.finding || !!run.issue}
         onClick={() => { if (run.selected) onCall({ room: room.room, project: run.selected.path, expected_base: run.selected.base, expected_head: run.selected.head,
           lead: run.setup.lead.trim(), worker: run.setup.worker.trim(), reviewer: run.setup.reviewer.trim() }, brief); }}>
         <Headphones />Start by voice</Button>}
       <Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
     </footer>
+    {canCall && <details className="mt-3 border-t pt-2 text-xs">
+      <summary className="cursor-pointer font-medium">Microphone check</summary>
+      <div className="mt-2"><MicrophoneTest onBusyChange={setTestingMic}/></div>
+    </details>}
   </section>;
 }
