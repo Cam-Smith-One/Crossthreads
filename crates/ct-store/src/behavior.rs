@@ -8,6 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod workflow;
+pub use workflow::Workflow;
+
 /// One message, the input granularity for [`analyze`].
 #[derive(Debug, Clone)]
 pub struct RawMessage {
@@ -54,6 +57,8 @@ pub struct SessionMetrics {
 /// fractions in `0.0..=1.0`. Serialized for the daemon/MCP/UI.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkMetrics {
+    #[serde(default)]
+    pub workflow: Workflow,
     /// Sessions analyzed (thread kind).
     pub sessions: i64,
     /// Per-tool session counts, busiest first.
@@ -269,6 +274,7 @@ pub fn analyze(sessions: &[RawSession]) -> (WorkMetrics, Vec<SessionMetrics>) {
     let mut day_projects: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
         Default::default();
 
+    let mut workflow = Workflow::new();
     for s in sessions {
         *tool_counts.entry(s.tool.clone()).or_default() += 1;
         if let Some(p) = &s.project {
@@ -311,6 +317,7 @@ pub fn analyze(sessions: &[RawSession]) -> (WorkMetrics, Vec<SessionMetrics>) {
             .filter(|m| is_user(&m.role))
             .map(|m| m.content.as_str())
             .collect();
+        workflow.observe(&s.id, &user_msgs);
         let user_turns = user_msgs.len() as i64;
         user_turn_samples.push(user_turns);
 
@@ -426,6 +433,7 @@ pub fn analyze(sessions: &[RawSession]) -> (WorkMetrics, Vec<SessionMetrics>) {
     let mut durations = duration_samples;
 
     let metrics = WorkMetrics {
+        workflow,
         sessions: sessions.len() as i64,
         by_tool,
         projects: projects.len() as i64,

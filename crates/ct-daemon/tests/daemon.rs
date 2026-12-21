@@ -397,7 +397,7 @@ fn metrics_over_the_wire() {
         let mut c = dated(
             Tool::ClaudeCode,
             "/code/api",
-            "add retry, it must be idempotent",
+            "add retry, it must be idempotent, then run the tests",
             "2026-06-01",
         );
         c.messages.push(Message {
@@ -424,6 +424,15 @@ fn metrics_over_the_wire() {
     {
         Response::Metrics { metrics } => {
             assert_eq!(metrics.sessions, 1);
+            assert_eq!(metrics.workflow.prompted_sessions, 1);
+            let review = metrics
+                .workflow
+                .signals
+                .iter()
+                .find(|row| row.kind == "review")
+                .unwrap();
+            assert_eq!(review.sessions, 1);
+            assert_eq!(review.examples.as_slice(), std::slice::from_ref(&convo.id));
             assert!(
                 metrics.correction_rate > 0.0,
                 "the correction should register"
